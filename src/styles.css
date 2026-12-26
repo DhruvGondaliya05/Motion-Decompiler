@@ -1,0 +1,250 @@
+:root {
+  color-scheme: light;
+  --bg: #ececef;
+  --surface: #f7f7f9;
+  --surface-subtle: #efeff2;
+  --border: #d2d4db;
+  --text: #1b1d22;
+  --text-muted: #555963;
+  --accent: #1d5b8c;
+  --focus: #1d5b8c;
+  --status-done: #236c48;
+  --status-next: #1d5b8c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #16171a;
+    --surface: #1f2126;
+    --surface-subtle: #262930;
+    --border: #363a44;
+    --text: #eceef2;
+    --text-muted: #a1a6b2;
+    --accent: #6eb3e8;
+    --focus: #6eb3e8;
+    --status-done: #56c188;
+    --status-next: #6eb3e8;
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #16171a;
+  --surface: #1f2126;
+  --surface-subtle: #262930;
+  --border: #363a44;
+  --text: #eceef2;
+  --text-muted: #a1a6b2;
+  --accent: #6eb3e8;
+  --focus: #6eb3e8;
+  --status-done: #56c188;
+  --status-next: #6eb3e8;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  background-color: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--border);
+  background-color: var(--surface);
+}
+
+.brand {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.theme-button {
+  appearance: none;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--text);
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.theme-button:hover {
+  border-color: var(--text-muted);
+}
+
+.theme-button:focus-visible,
+.roadmap-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+}
+
+.panel {
+  width: 100%;
+  max-width: 600px;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 32px;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 20px;
+  padding: 4px 10px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text);
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--status-done);
+}
+
+.title {
+  margin: 0 0 10px;
+  font-size: 1.75rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.description {
+  margin: 0 0 24px;
+  color: var(--text-muted);
+  font-size: 1rem;
+}
+
+.notice {
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+}
+
+.notice-heading {
+  margin: 0 0 4px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.notice-body {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--text-muted);
+}
+
+.privacy {
+  margin: 0 0 20px;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.roadmap {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.roadmap-summary {
+  cursor: pointer;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--text);
+  border-radius: 4px;
+  padding: 2px 0;
+}
+
+.roadmap-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.roadmap-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.roadmap-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.roadmap-item[data-status='done'] {
+  color: var(--text);
+}
+
+.roadmap-item[data-status='done'] .roadmap-status {
+  color: var(--status-done);
+  font-weight: 600;
+}
+
+.roadmap-item[data-status='next'] .roadmap-status {
+  color: var(--status-next);
+  font-weight: 500;
+}
+
+.roadmap-status {
+  white-space: nowrap;
+  font-size: 0.8125rem;
+}
+
+@media (max-width: 480px) {
+  .panel {
+    padding: 24px 20px;
+  }
+
+  .roadmap-item {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
