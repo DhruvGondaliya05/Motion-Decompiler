@@ -4,9 +4,13 @@ import type { LoadProgress } from '../video/workerClient';
 
 interface StartScreenProps {
   readonly isLoading: boolean;
+  readonly isGeneratingSample: boolean;
   readonly progress: LoadProgress | null;
+  readonly sampleProgress: { readonly fraction: number; readonly detail: string } | null;
   readonly errorMessage: string | null;
   readonly onFileSelected: (file: File) => void;
+  readonly onTrySample: () => void;
+  readonly onOpenTestLab: () => void;
   readonly onDismissError: () => void;
 }
 
@@ -31,17 +35,22 @@ const RECORDING_TIPS: readonly { readonly label: string; readonly detail: string
 
 export function StartScreen({
   isLoading,
+  isGeneratingSample,
   progress,
+  sampleProgress,
   errorMessage,
   onFileSelected,
+  onTrySample,
+  onOpenTestLab,
   onDismissError,
 }: StartScreenProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const busy = isLoading || isGeneratingSample;
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
-    if (!isLoading) {
+    if (!busy) {
       setIsDragging(true);
     }
   }
@@ -56,7 +65,7 @@ export function StartScreen({
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
-    if (isLoading) {
+    if (busy) {
       return;
     }
     const file = event.dataTransfer.files[0];
@@ -66,7 +75,7 @@ export function StartScreen({
   }
 
   function openPicker() {
-    if (!isLoading) {
+    if (!busy) {
       inputRef.current?.click();
     }
   }
@@ -74,7 +83,7 @@ export function StartScreen({
   return (
     <main className="start-main">
       <section className="start-intro" aria-labelledby="start-title">
-        <p className="eyebrow">Milestone 1 · Frame-accurate video viewer</p>
+        <p className="eyebrow">Frame-accurate video viewer · Test Lab ready</p>
         <h1 id="start-title" className="start-title">
           Inspect an animation frame by frame
         </h1>
@@ -96,7 +105,7 @@ export function StartScreen({
       <div
         className="dropzone"
         data-dragging={isDragging ? 'true' : 'false'}
-        data-loading={isLoading ? 'true' : 'false'}
+        data-loading={busy ? 'true' : 'false'}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -112,7 +121,7 @@ export function StartScreen({
           className="visually-hidden"
           accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
           aria-label="Choose a video file"
-          disabled={isLoading}
+          disabled={busy}
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) {
@@ -122,16 +131,24 @@ export function StartScreen({
           }}
         />
 
-        {isLoading ? (
+        {busy ? (
           <div className="loading-state" role="status" aria-live="polite">
-            <p className="loading-title">Opening video inside a background worker…</p>
+            <p className="loading-title">
+              {isGeneratingSample
+                ? 'Generating spring-bouncy sample clip…'
+                : 'Opening video inside a background worker…'}
+            </p>
             <progress
               className="load-progress"
-              value={progress?.fraction ?? 0.05}
+              value={isGeneratingSample ? (sampleProgress?.fraction ?? 0.05) : (progress?.fraction ?? 0.05)}
               max={1}
               aria-label="Video loading progress"
             />
-            <p className="loading-detail">{progress?.detail ?? 'Preparing decoder…'}</p>
+            <p className="loading-detail">
+              {isGeneratingSample
+                ? (sampleProgress?.detail ?? 'Preparing canvas encoder…')
+                : (progress?.detail ?? 'Preparing decoder…')}
+            </p>
           </div>
         ) : (
           <div className="dropzone-content">
@@ -148,11 +165,14 @@ export function StartScreen({
               <circle cx="18" cy="18" r="4" stroke="currentColor" strokeWidth="1.75" />
             </svg>
             <p className="dropzone-heading">Drop a screen recording here</p>
-            <p className="dropzone-hint">or pick a file from your computer</p>
+            <p className="dropzone-hint">or try a clip generated right inside your browser</p>
 
             <div className="dropzone-actions">
               <button type="button" className="primary-button" onClick={openPicker}>
                 Choose video file
+              </button>
+              <button type="button" className="secondary-button" onClick={onTrySample}>
+                Try a sample
               </button>
             </div>
 
@@ -167,7 +187,10 @@ export function StartScreen({
       </div>
 
       <p className="sample-note">
-        No recording yet? A built-in sample animation generator arrives in Milestone 2.
+        Want all 16 known-value test clips (curves, springs, scale, fade, uneven timing)?{' '}
+        <button type="button" className="inline-link-button" onClick={onOpenTestLab}>
+          Open Test Lab
+        </button>
       </p>
 
       <section className="tips-section" aria-labelledby="tips-heading">

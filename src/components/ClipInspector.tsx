@@ -1,11 +1,15 @@
+import { formatCurveSummary } from '../lab/curves';
+import type { GroundTruthManifest } from '../lab/types';
 import type { ClipMetadata } from '../video/types';
 import { formatBytes, formatCodecLabel, formatSeconds } from '../video/validation';
 
 interface ClipInspectorProps {
   readonly metadata: ClipMetadata;
+  readonly groundTruth: GroundTruthManifest | null;
+  readonly onOpenTestLab: () => void;
 }
 
-export function ClipInspector({ metadata }: ClipInspectorProps) {
+export function ClipInspector({ metadata, groundTruth, onOpenTestLab }: ClipInspectorProps) {
   const { timing } = metadata;
   const showsCodedSize =
     metadata.codedWidth !== metadata.displayWidth ||
@@ -23,6 +27,16 @@ export function ClipInspector({ metadata }: ClipInspectorProps) {
           {timing.isVariableFrameRate ? 'Variable rate' : 'Steady rate'}
         </span>
       </div>
+
+      {groundTruth ? (
+        <div className="truth-attached-card" data-testid="ground-truth-badge">
+          <p className="truth-attached-title">Test Lab · ground truth attached</p>
+          <p className="truth-attached-detail">{formatCurveSummary(groundTruth.curve)}</p>
+          <button type="button" className="inline-link-button" onClick={onOpenTestLab}>
+            Back to Test Lab
+          </button>
+        </div>
+      ) : null}
 
       {metadata.warnings.length > 0 ? (
         <div className="warnings-list" role="region" aria-label="Clip warnings">

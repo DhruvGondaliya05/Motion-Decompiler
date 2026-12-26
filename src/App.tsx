@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { APP_NAME, CURRENT_MILESTONE } from './appMeta';
+import { APP_NAME } from './appMeta';
 import { ClipInspector } from './components/ClipInspector';
 import { StartScreen } from './components/StartScreen';
+import { TestLabScreen } from './components/TestLabScreen';
 import { Timeline } from './components/Timeline';
 import { VideoStage } from './components/VideoStage';
+import { SAMPLE_CASE_ID, getTestCaseById } from './lab/cases';
+import type { GeneratedTestClip, GroundTruthManifest } from './lab/types';
 import {
   THEME_OPTIONS,
   loadThemePreference,
@@ -15,6 +18,15 @@ import { findNearestFrameIndex, stepFrameIndex } from './video/frameTiming';
 import type { LoadedClipData } from './video/types';
 import { validateVideoFile } from './video/validation';
 import { VideoDecoderClient, type LoadProgress } from './video/workerClient';
+
+type RouteId = 'viewer' | 'test-lab';
+
+function readRouteFromHash(): RouteId {
+  if (typeof window === 'undefined') {
+    return 'viewer';
+  }
+  return window.location.hash === '#/test-lab' ? 'test-lab' : 'viewer';
+}
 
 function readSystemPrefersDark(): boolean {
   return (
@@ -29,6 +41,7 @@ function getBrowserStorage() {
 }
 
 export function App() {
+  const [route, setRoute] = useState<RouteId>(readRouteFromHash);
   const [preference, setPreference] = useState<ThemePreference>(() =>
     loadThemePreference(getBrowserStorage()),
   );
@@ -39,14 +52,37 @@ export function App() {
   const playbackAnchorRef = useRef<{ wallStartMs: number; clipStartSec: number } | null>(null);
 
   const [clip, setClip] = useState<LoadedClipData | null>(null);
+  const [groundTruth, setGroundTruth] = useState<GroundTruthManifest | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
   const [isLoadingClip, setIsLoadingClip] = useState(false);
   const [loadProgress, setLoadProgress] = useState<LoadProgress | null>(null);
+  const [isGeneratingSample, setIsGeneratingSample] = useState(false);
+  const [sampleProgress, setSampleProgress] = useState<{
+    readonly fraction: number;
+    readonly detail: string;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isDecodingFrame, setIsDecodingFrame] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  const navigate = useCallback((nextRoute: RouteId) => {
+    setRoute(nextRoute);
+    if (nextRoute !== 'viewer') {
+      setIsPlaying(false);
+    }
+    const targetHash = nextRoute === 'test-lab' ? '#/test-lab' : '#/';
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => setRoute(readRouteFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const replaceBitmap = useCallback((next: ImageBitmap | null) => {
     const previous = activeBitmapRef.current;
@@ -91,7 +127,7 @@ export function App() {
   }, [preference]);
 
   const handleSelectFile = useCallback(
-    async (file: File) => {
+    async (file: File, attachedTruth: GroundTruthManifest | null = null) => {
       const validation = validateVideoFile(file.name, file.type);
       if (!validation.ok) {
         setLoadError(validation.error ?? 'Unsupported file type.');
@@ -117,14 +153,13 @@ export function App() {
         const loaded = await client.loadFile(file, (progress) => setLoadProgress(progress));
         replaceBitmap(null);
         setClip(loaded);
+        setGroundTruth(attachedTruth);
         setCurrentIndex(0);
       } catch (error) {
         if (error instanceof Error && error.message === 'Replaced by a newer clip.') {
           return;
         }
-        setLoadError(
-          error instanceof Error ? error.message : 'Could not open this video file.',
-        );
+        setLoadError(error instanceof Error ? error.message : 'Could not open this video file.');
       } finally {
         setIsLoadingClip(false);
         setLoadProgress(null);
@@ -133,9 +168,45 @@ export function App() {
     [replaceBitmap],
   );
 
+  const handleOpenGeneratedClip = useCallback(
+    (generated: GeneratedTestClip) => {
+      navigate('viewer');
+      void handleSelectFile(generated.file, generated.manifest);
+    },
+    [handleSelectFile, navigate],
+  );
+
+  const handleTrySample = useCallback(async () => {
+    const sampleCase = getTestCaseById(SAMPLE_CASE_ID);
+    if (!sampleCase || isGeneratingSample || isLoadingClip) {
+      return;
+    }
+
+    setLoadError(null);
+    setIsGeneratingSample(true);
+    setSampleProgress({ fraction: 0.03, detail: 'Preparing sample animation…' });
+
+    try {
+      const { generateTestClip } = await import('./lab/generator');
+      const generated = await generateTestClip(sampleCase, (fraction, detail) => {
+        setSampleProgress({ fraction, detail });
+      });
+      setIsGeneratingSample(false);
+      setSampleProgress(null);
+      await handleSelectFile(generated.file, generated.manifest);
+    } catch (error) {
+      setIsGeneratingSample(false);
+      setSampleProgress(null);
+      setLoadError(
+        error instanceof Error ? error.message : 'Could not generate the sample video.',
+      );
+    }
+  }, [handleSelectFile, isGeneratingSample, isLoadingClip]);
+
   const handleCloseClip = useCallback(async () => {
     setIsPlaying(false);
     setClip(null);
+    setGroundTruth(null);
     setCurrentIndex(0);
     setDecodeError(null);
     setLoadError(null);
@@ -193,7 +264,7 @@ export function App() {
 
   // Real-timestamp playback loop (never advances by fixed frameNumber / fps).
   useEffect(() => {
-    if (!isPlaying || !clip || clip.frames.length < 2) {
+    if (!isPlaying || !clip || clip.frames.length < 2 || route !== 'viewer') {
       playbackAnchorRef.current = null;
       return;
     }
@@ -234,9 +305,9 @@ export function App() {
       window.cancelAnimationFrame(rafId);
       playbackAnchorRef.current = null;
     };
-    // Intentionally start playback anchor only when play toggles or clip changes.
+    // Intentionally start playback anchor only when play toggles, route changes, or clip changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, clip]);
+  }, [isPlaying, clip, route]);
 
   const handleSelectFrameIndex = useCallback(
     (index: number) => {
@@ -257,7 +328,7 @@ export function App() {
   }, [clip]);
 
   useEffect(() => {
-    if (!clip) {
+    if (!clip || route !== 'viewer') {
       return;
     }
 
@@ -296,7 +367,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [clip]);
+  }, [clip, route]);
 
   const resolvedTheme = resolveTheme(preference, systemPrefersDark);
   const currentFrame = clip?.frames[currentIndex];
@@ -326,13 +397,28 @@ export function App() {
               <circle cx="25" cy="9" r="2.2" className="mark-dot" />
             </svg>
             <span className="brand-name">{APP_NAME}</span>
-            <span className="brand-meta">
-              {clip ? clip.metadata.fileName : `Milestone ${CURRENT_MILESTONE.number} · Frame viewer`}
-            </span>
+            <nav className="top-nav" aria-label="Primary navigation">
+              <button
+                type="button"
+                className="nav-tab"
+                aria-current={route === 'viewer' ? 'page' : undefined}
+                onClick={() => navigate('viewer')}
+              >
+                Viewer
+              </button>
+              <button
+                type="button"
+                className="nav-tab"
+                aria-current={route === 'test-lab' ? 'page' : undefined}
+                onClick={() => navigate('test-lab')}
+              >
+                Test Lab
+              </button>
+            </nav>
           </div>
 
           <div className="topbar-actions">
-            {clip ? (
+            {route === 'viewer' && clip ? (
               <button type="button" className="ghost-button" onClick={() => void handleCloseClip()}>
                 Open another clip
               </button>
@@ -362,7 +448,9 @@ export function App() {
         </div>
       </header>
 
-      {clip && currentFrame ? (
+      {route === 'test-lab' ? (
+        <TestLabScreen onOpenGeneratedClip={handleOpenGeneratedClip} />
+      ) : clip && currentFrame ? (
         <main className="workspace-main">
           <div className="workspace-grid">
             <VideoStage
@@ -372,7 +460,11 @@ export function App() {
               isDecodingFrame={isDecodingFrame}
               decodeError={decodeError}
             />
-            <ClipInspector metadata={clip.metadata} />
+            <ClipInspector
+              metadata={clip.metadata}
+              groundTruth={groundTruth}
+              onOpenTestLab={() => navigate('test-lab')}
+            />
           </div>
 
           <Timeline
@@ -388,9 +480,13 @@ export function App() {
       ) : (
         <StartScreen
           isLoading={isLoadingClip}
+          isGeneratingSample={isGeneratingSample}
           progress={loadProgress}
+          sampleProgress={sampleProgress}
           errorMessage={loadError}
           onFileSelected={(file) => void handleSelectFile(file)}
+          onTrySample={() => void handleTrySample()}
+          onOpenTestLab={() => navigate('test-lab')}
           onDismissError={() => setLoadError(null)}
         />
       )}

@@ -10,16 +10,16 @@ export const APP_TAGLINE =
   'Measure a UI animation from a short screen recording and turn it into code, right in your browser.';
 
 export const CURRENT_MILESTONE: MilestoneSummary = {
-  number: 1,
-  title: 'Load video and step through frames',
+  number: 2,
+  title: 'Test Lab clip generator',
   status: 'done',
 };
 
 export const MILESTONE_LIST: readonly MilestoneSummary[] = [
   { number: 0, title: 'Project setup and deployment', status: 'done' },
+  { number: 1, title: 'Load video and step through frames', status: 'done' },
   CURRENT_MILESTONE,
-  { number: 2, title: 'Test Lab clip generator', status: 'next' },
-  { number: 3, title: 'Position tracking and manual correction', status: 'planned' },
+  { number: 3, title: 'Position tracking and manual correction', status: 'next' },
   { number: 4, title: 'Curve fitting, graph, overlay, and CSS export', status: 'planned' },
   { number: 5, title: 'Scale and opacity measurement', status: 'planned' },
   { number: 6, title: 'GSAP, Motion, and JSON export', status: 'planned' },
