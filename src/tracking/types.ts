@@ -66,7 +66,7 @@ export interface TrackingConfig {
 export const DEFAULT_TRACKING_CONFIG: TrackingConfig = {
   searchRadiusPx: 64,
   pyramidMinDim: 10,
-  maxPyramidLevel: 2,
+  maxPyramidLevel: 4,
   fullSearchThreshold: 0.72,
   lowConfidenceThreshold: 0.65,
   lowOpacityThreshold: 0.08,
@@ -88,6 +88,7 @@ export interface TrackingResult {
   readonly medianConfidence: number;
   readonly lowConfidenceFrameIndices: readonly number[];
   readonly lowOpacityFrameIndices: readonly number[];
+  readonly invisibleCandidateFrameIndices: readonly number[];
   readonly fullFrameFallbackCount: number;
   readonly elapsedMs: number;
 }

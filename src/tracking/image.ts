@@ -1,4 +1,4 @@
-import type { BoxRect } from './types';
+import type { BoxRect, TrackedPoint } from './types';
 
 export interface RgbFrame {
   readonly width: number;
@@ -301,4 +301,131 @@ export function buildBackgroundMask(
     keptFraction: pixelCount > 0 ? activePixelCount / pixelCount : 0,
     activePixelCount,
   };
+}
+
+/**
+ * Extracts a rectangular sub-frame without allocating or reading the rest of the frame.
+ */
+export function cropRgbFrame(
+  frame: RgbFrame,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): RgbFrame {
+  const cx = Math.max(0, Math.min(frame.width - 1, Math.floor(x)));
+  const cy = Math.max(0, Math.min(frame.height - 1, Math.floor(y)));
+  const cw = Math.max(1, Math.min(frame.width - cx, Math.ceil(width)));
+  const ch = Math.max(1, Math.min(frame.height - cy, Math.ceil(height)));
+  const data = new Uint8Array(cw * ch * 3);
+  const srcStride = frame.width * 3;
+  const dstStride = cw * 3;
+
+  for (let row = 0; row < ch; row += 1) {
+    const srcStart = (cy + row) * srcStride + cx * 3;
+    data.set(frame.data.subarray(srcStart, srcStart + dstStride), row * dstStride);
+  }
+  return { width: cw, height: ch, data };
+}
+
+/**
+ * Measures per-channel RGB standard deviation inside a rectangular region centred at (cx, cy).
+ */
+export function measureRegionStdDev(
+  frame: RgbFrame,
+  centerX: number,
+  centerY: number,
+  width: number,
+  height: number,
+): number {
+  const x0 = Math.max(0, Math.floor(centerX - width / 2));
+  const y0 = Math.max(0, Math.floor(centerY - height / 2));
+  const x1 = Math.min(frame.width, Math.ceil(centerX + width / 2));
+  const y1 = Math.min(frame.height, Math.ceil(centerY + height / 2));
+  if (x1 <= x0 || y1 <= y0) return 0;
+
+  let count = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  const d = frame.data;
+
+  for (let y = y0; y < y1; y += 1) {
+    const rowOff = y * frame.width;
+    for (let x = x0; x < x1; x += 1) {
+      const i = (rowOff + x) * 3;
+      sumR += d[i]!;
+      sumG += d[i + 1]!;
+      sumB += d[i + 2]!;
+      count += 1;
+    }
+  }
+  if (count < 2) return 0;
+  const mR = sumR / count;
+  const mG = sumG / count;
+  const mB = sumB / count;
+  let sq = 0;
+  for (let y = y0; y < y1; y += 1) {
+    const rowOff = y * frame.width;
+    for (let x = x0; x < x1; x += 1) {
+      const i = (rowOff + x) * 3;
+      const dr = d[i]! - mR;
+      const dg = d[i + 1]! - mG;
+      const db = d[i + 2]! - mB;
+      sq += dr * dr + dg * dg + db * db;
+    }
+  }
+  return Math.sqrt(sq / (count * 3));
+}
+
+/**
+ * Identifies low-confidence frame runs that look empty/invisible rather than clipped off-screen.
+ * Only activates when no empty background frame has been marked yet.
+ */
+export function detectInvisibleFrames(
+  points: readonly TrackedPoint[],
+  contrastRatios: ReadonlyMap<number, number>,
+  emptyFrameIndex: number | null,
+): number[] {
+  if (emptyFrameIndex !== null || points.length === 0) {
+    return [];
+  }
+
+  const sorted = points.slice().sort((a, b) => a.frameIndex - b.frameIndex);
+  const candidates: number[] = [];
+
+  let i = 0;
+  while (i < sorted.length) {
+    if (sorted[i]!.status !== 'low-confidence') {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < sorted.length && sorted[i]!.status === 'low-confidence') {
+      i += 1;
+    }
+    const end = i - 1;
+    const prev = start > 0 ? sorted[start - 1] : undefined;
+    const next = i < sorted.length ? sorted[i] : undefined;
+
+    // If a neighbor was clipped at a frame edge, the item likely left the screen rather than fading out.
+    const adjacentToEdgeExit =
+      prev?.status === 'partial-edge' ||
+      next?.status === 'partial-edge' ||
+      (prev !== undefined && prev.visibleFraction < 0.95) ||
+      (next !== undefined && next.visibleFraction < 0.95);
+    if (adjacentToEdgeExit) {
+      continue;
+    }
+
+    for (let k = start; k <= end; k += 1) {
+      const pt = sorted[k]!;
+      const ratio = contrastRatios.get(pt.frameIndex);
+      if ((ratio !== undefined && ratio < 0.35) || (pt.confidence < 0.25 && (ratio ?? 1) < 0.5)) {
+        candidates.push(pt.frameIndex);
+      }
+    }
+  }
+
+  return candidates;
 }

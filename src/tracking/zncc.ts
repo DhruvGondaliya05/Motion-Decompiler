@@ -42,26 +42,45 @@ export function computeZnccAt(
     let sumB2 = 0;
     let dot = 0;
 
-    for (let ty = 0; ty < th; ty += 1) {
-      const imgRowOffset = ((topLeftY + ty) * fw + topLeftX) * 3;
-      const tplRowOffset = ty * tw;
-      for (let tx = 0; tx < tw; tx += 1) {
-        const pIdx = tplRowOffset + tx;
-        if (mask && mask[pIdx] === 0) {
-          continue;
+    if (!mask) {
+      for (let ty = 0; ty < th; ty += 1) {
+        let i = ((topLeftY + ty) * fw + topLeftX) * 3;
+        let t = ty * tw * 3;
+        for (let tx = 0; tx < tw; tx += 1, i += 3, t += 3) {
+          const ir = img[i]!;
+          const ig = img[i + 1]!;
+          const ib = img[i + 2]!;
+          sumR += ir;
+          sumG += ig;
+          sumB += ib;
+          sumR2 += ir * ir;
+          sumG2 += ig * ig;
+          sumB2 += ib * ib;
+          dot += ir * centered[t]! + ig * centered[t + 1]! + ib * centered[t + 2]!;
         }
-        const i = imgRowOffset + tx * 3;
-        const t = pIdx * 3;
-        const ir = img[i]!;
-        const ig = img[i + 1]!;
-        const ib = img[i + 2]!;
-        sumR += ir;
-        sumG += ig;
-        sumB += ib;
-        sumR2 += ir * ir;
-        sumG2 += ig * ig;
-        sumB2 += ib * ib;
-        dot += ir * centered[t]! + ig * centered[t + 1]! + ib * centered[t + 2]!;
+      }
+    } else {
+      for (let ty = 0; ty < th; ty += 1) {
+        const imgRowOffset = ((topLeftY + ty) * fw + topLeftX) * 3;
+        const tplRowOffset = ty * tw;
+        for (let tx = 0; tx < tw; tx += 1) {
+          const pIdx = tplRowOffset + tx;
+          if (mask[pIdx] === 0) {
+            continue;
+          }
+          const i = imgRowOffset + tx * 3;
+          const t = pIdx * 3;
+          const ir = img[i]!;
+          const ig = img[i + 1]!;
+          const ib = img[i + 2]!;
+          sumR += ir;
+          sumG += ig;
+          sumB += ib;
+          sumR2 += ir * ir;
+          sumG2 += ig * ig;
+          sumB2 += ib * ib;
+          dot += ir * centered[t]! + ig * centered[t + 1]! + ib * centered[t + 2]!;
+        }
       }
     }
 
@@ -266,7 +285,9 @@ function refineFromCoarsePeak(
   for (let level = coarseLevel - 1; level >= 0; level -= 1) {
     const frame = framePyramid[level]!;
     const tpl = templatePyramid[level]!;
-    const bounds = getSearchBounds(frame.width, frame.height, tpl.width, tpl.height, x * 2, y * 2, 4, true);
+    const cx = x * 2;
+    const cy = y * 2;
+    const bounds = getSearchBounds(frame.width, frame.height, tpl.width, tpl.height, cx, cy, 2, true);
     lastResult = searchGrid(
       frame,
       tpl,
@@ -277,6 +298,28 @@ function refineFromCoarsePeak(
       1,
       minVisibleFraction,
     );
+    // Expand by one pixel ring only if the peak landed right on the ±2 search border.
+    const onBorder =
+      lastResult.x === bounds.minX ||
+      lastResult.x === bounds.maxX ||
+      lastResult.y === bounds.minY ||
+      lastResult.y === bounds.maxY;
+    if (onBorder) {
+      const wide = getSearchBounds(frame.width, frame.height, tpl.width, tpl.height, cx, cy, 3, true);
+      const wideResult = searchGrid(
+        frame,
+        tpl,
+        wide.minX,
+        wide.maxX,
+        wide.minY,
+        wide.maxY,
+        1,
+        minVisibleFraction,
+      );
+      if (wideResult.score > lastResult.score) {
+        lastResult = wideResult;
+      }
+    }
     x = lastResult.x;
     y = lastResult.y;
   }
@@ -337,10 +380,11 @@ export function trackElementInFrame(
   predictedCenterX: number,
   predictedCenterY: number,
   config: TrackingConfig,
+  precomputedFramePyramid?: readonly RgbFrame[],
 ): SearchMatch {
   const baseTemplate = templatePyramid[0]!;
   const maxUsableLevel = Math.min(templatePyramid.length - 1, config.maxPyramidLevel);
-  const framePyramid = buildFramePyramid(frame, maxUsableLevel);
+  const framePyramid = precomputedFramePyramid ?? buildFramePyramid(frame, maxUsableLevel);
   const topLevel = Math.min(maxUsableLevel, framePyramid.length - 1);
   const scale = 1 << topLevel;
 
@@ -348,7 +392,11 @@ export function trackElementInFrame(
   const topTemplate = templatePyramid[topLevel]!;
   const predTopLeftX = (predictedCenterX - baseTemplate.width / 2) / scale;
   const predTopLeftY = (predictedCenterY - baseTemplate.height / 2) / scale;
-  const coarseRadius = Math.max(4, Math.ceil(config.searchRadiusPx / scale));
+  const adaptiveRadiusPx = Math.max(
+    config.searchRadiusPx,
+    Math.round(Math.max(frame.width, frame.height) * 0.06),
+  );
+  const coarseRadius = Math.max(4, Math.ceil(adaptiveRadiusPx / scale));
 
   const localBounds = getSearchBounds(
     topFrame.width,

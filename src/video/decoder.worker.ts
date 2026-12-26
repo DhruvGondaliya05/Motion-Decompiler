@@ -13,8 +13,11 @@ import {
   buildBackgroundMask,
   buildTemplatePyramid,
   clampBoxToFrame,
+  cropRgbFrame,
+  detectInvisibleFrames,
   extractTemplatePatch,
   measurePatchDetail,
+  measureRegionStdDev,
   rgbaToRgbFrame,
   type RgbFrame,
 } from '../tracking/image';
@@ -49,9 +52,11 @@ import {
   normalizeRotation,
 } from './validation';
 
-const MAX_THUMBNAILS = 24;
+const MAX_THUMBNAILS = 16;
 const THUMBNAIL_MAX_HEIGHT = 96;
 const MAX_BACKWARD_CHUNK_BYTES = 40 * 1024 * 1024;
+const MAX_COARSE_CACHE_BYTES = 48 * 1024 * 1024;
+const LARGE_FRAME_PIXELS = 500_000;
 const MAX_FRAME_CACHE_BYTES = 24 * 1024 * 1024;
 
 interface WorkerScopeLike {
@@ -168,6 +173,42 @@ function extractRgbFrameFromSample(
   sample.draw(ctx, 0, 0, width, height);
   const rgba = ctx.getImageData(0, 0, width, height).data;
   return rgbaToRgbFrame(rgba, width, height);
+}
+
+function extractScaledRgbFromSample(
+  sample: VideoSample,
+  canvas: OffscreenCanvas,
+  ctx: OffscreenCanvasRenderingContext2D,
+  targetW: number,
+  targetH: number,
+): RgbFrame {
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+  ctx.clearRect(0, 0, targetW, targetH);
+  sample.draw(ctx, 0, 0, targetW, targetH);
+  const rgba = ctx.getImageData(0, 0, targetW, targetH).data;
+  return rgbaToRgbFrame(rgba, targetW, targetH);
+}
+
+function extractRgbRoiFromCanvas(
+  ctx: OffscreenCanvasRenderingContext2D,
+  frameW: number,
+  frameH: number,
+  centerX: number,
+  centerY: number,
+  halfW: number,
+  halfH: number,
+): { rgb: RgbFrame; offsetX: number; offsetY: number } {
+  const x0 = Math.max(0, Math.floor(centerX - halfW));
+  const y0 = Math.max(0, Math.floor(centerY - halfH));
+  const x1 = Math.min(frameW, Math.ceil(centerX + halfW));
+  const y1 = Math.min(frameH, Math.ceil(centerY + halfH));
+  const w = Math.max(1, x1 - x0);
+  const h = Math.max(1, y1 - y0);
+  const rgba = ctx.getImageData(x0, y0, w, h).data;
+  return { rgb: rgbaToRgbFrame(rgba, w, h), offsetX: x0, offsetY: y0 };
 }
 
 async function handleLoad(requestId: number, file: File): Promise<void> {
@@ -721,34 +762,49 @@ async function handleTrackPosition(
 
   const trackScale = params.trackScale;
   const pyramidCache = new Map<number, ReturnType<typeof buildTemplatePyramid>>();
+  const contrastRatios = new Map<number, number>();
+  const refStdDev = Math.max(1e-6, detail.stdDev);
+  const isLargeFrame = refRgb.width * refRgb.height > LARGE_FRAME_PIXELS;
 
   const measureFramePoint = (
     rgb: RgbFrame,
     frameIdx: number,
     recentHistory: TrackedPoint[],
     lastReliable: { x: number; y: number; scale: number },
+    seedOverride?: { x: number; y: number; scale: number },
+    roiOffset?: { x: number; y: number },
   ): { point: TrackedPoint; reliable: boolean } => {
     const timestamp = frames[frameIdx]!.timestamp;
-    const pred = predictNextCenter(recentHistory, timestamp);
+    const rawPred = seedOverride ?? predictNextCenter(recentHistory, timestamp);
+    const ox = roiOffset?.x ?? 0;
+    const oy = roiOffset?.y ?? 0;
+    const predX = rawPred.x - ox;
+    const predY = rawPred.y - oy;
+    const seedScale = seedOverride?.scale ?? lastReliable.scale;
+    const emptyForFrame =
+      emptyRgb && (ox !== 0 || oy !== 0 || rgb.width !== emptyRgb.width || rgb.height !== emptyRgb.height)
+        ? cropRgbFrame(emptyRgb, ox, oy, rgb.width, rgb.height)
+        : emptyRgb;
+
     const match = trackScale
       ? trackPositionAndScale(
           rgb,
           refRgb,
           refBox,
           mask,
-          pred.x,
-          pred.y,
-          lastReliable.scale,
+          predX,
+          predY,
+          seedScale,
           config,
-          { emptyFrame: emptyRgb, pyramidCache },
+          { emptyFrame: emptyForFrame, pyramidCache },
         )
       : {
-          ...trackElementInFrame(rgb, templatePyramid, pred.x, pred.y, config),
+          ...trackElementInFrame(rgb, templatePyramid, predX, predY, config),
           scale: 1,
         };
 
-    let x = match.centerX;
-    let y = match.centerY;
+    let x = match.centerX + ox;
+    let y = match.centerY + oy;
     let scale = match.scale;
     let opacity: number | null = null;
     let status = classifyTrackStatus(
@@ -757,8 +813,8 @@ async function handleTrackPosition(
       config.lowConfidenceThreshold,
     );
 
-    if (emptyRgb) {
-      opacity = measureOpacityAt(rgb, emptyRgb, refRgb, refBox, x, y, scale, mask);
+    if (emptyForFrame) {
+      opacity = measureOpacityAt(rgb, emptyForFrame, refRgb, refBox, match.centerX, match.centerY, scale, mask);
       const fadedOut =
         (opacity !== null && opacity < config.lowOpacityThreshold) ||
         (opacity !== null && opacity < 0.25 && match.score < config.lowConfidenceThreshold) ||
@@ -768,9 +824,18 @@ async function handleTrackPosition(
         x = lastReliable.x;
         y = lastReliable.y;
         scale = lastReliable.scale;
-        opacity = measureOpacityAt(rgb, emptyRgb, refRgb, refBox, x, y, scale, mask);
+        opacity = measureOpacityAt(rgb, emptyForFrame, refRgb, refBox, x - ox, y - oy, scale, mask);
         status = 'low-opacity';
       }
+    } else if (status === 'low-confidence') {
+      const localStd = measureRegionStdDev(
+        rgb,
+        lastReliable.x - ox,
+        lastReliable.y - oy,
+        refBox.width,
+        refBox.height,
+      );
+      contrastRatios.set(frameIdx, localStd / refStdDev);
     }
 
     const point: TrackedPoint = {
@@ -792,7 +857,7 @@ async function handleTrackPosition(
     };
   };
 
-  // Forward pass: sequential decode (low constant memory, 1 frame at a time).
+  // Forward pass: sequential decode (uses cropped ROI on large frames with full-frame fallback).
   if (forwardRange) {
     const [fStart, fEnd] = forwardRange;
     const seed = results[startFrom];
@@ -814,7 +879,7 @@ async function handleTrackPosition(
       }
 
       let frameIdx = -1;
-      let rgb: RgbFrame | null = null;
+      let outcome: { point: TrackedPoint; reliable: boolean } | null = null;
       try {
         frameIdx = findNearestFrameIndex(frames, sample.timestamp);
         if (frameIdx < fStart || frameIdx > fEnd || seen.has(frameIdx)) {
@@ -832,21 +897,49 @@ async function handleTrackPosition(
           continue;
         }
 
-        rgb = extractRgbFrameFromSample(sample, workCanvas, workCtx);
+        if (isLargeFrame) {
+          if (workCanvas.width !== refRgb.width || workCanvas.height !== refRgb.height) {
+            workCanvas.width = refRgb.width;
+            workCanvas.height = refRgb.height;
+          }
+          workCtx.clearRect(0, 0, refRgb.width, refRgb.height);
+          sample.draw(workCtx, 0, 0, refRgb.width, refRgb.height);
+          const pred = predictNextCenter(recentHistory, frames[frameIdx]!.timestamp);
+          const pad = Math.max(84, Math.round(Math.max(refBox.width, refBox.height) * lastReliable.scale * 0.85));
+          const roi = extractRgbRoiFromCanvas(
+            workCtx,
+            refRgb.width,
+            refRgb.height,
+            pred.x,
+            pred.y,
+            (refBox.width * lastReliable.scale) / 2 + pad,
+            (refBox.height * lastReliable.scale) / 2 + pad,
+          );
+          outcome = measureFramePoint(roi.rgb, frameIdx, recentHistory, lastReliable, undefined, {
+            x: roi.offsetX,
+            y: roi.offsetY,
+          });
+          if (outcome.point.confidence < config.fullSearchThreshold) {
+            const fullRgba = workCtx.getImageData(0, 0, refRgb.width, refRgb.height).data;
+            const fullRgb = rgbaToRgbFrame(fullRgba, refRgb.width, refRgb.height);
+            outcome = measureFramePoint(fullRgb, frameIdx, recentHistory, lastReliable);
+          }
+        } else {
+          const rgb = extractRgbFrameFromSample(sample, workCanvas, workCtx);
+          outcome = measureFramePoint(rgb, frameIdx, recentHistory, lastReliable);
+        }
       } finally {
         sample.close();
       }
 
-      if (!rgb || frameIdx < 0) {
+      if (!outcome || frameIdx < 0) {
         continue;
       }
 
-      const { point, reliable } = measureFramePoint(rgb, frameIdx, recentHistory, lastReliable);
-      results[frameIdx] = point;
-
-      if (reliable) {
-        lastReliable = { x: point.x, y: point.y, scale: point.scale };
-        recentHistory.push(point);
+      results[frameIdx] = outcome.point;
+      if (outcome.reliable) {
+        lastReliable = { x: outcome.point.x, y: outcome.point.y, scale: outcome.point.scale };
+        recentHistory.push(outcome.point);
         if (recentHistory.length > 3) {
           recentHistory.shift();
         }
@@ -857,12 +950,12 @@ async function handleTrackPosition(
     }
   }
 
-  // Backward pass: decode small forward chunks and walk each chunk in reverse to bound memory.
+  // Backward pass: on large clips use 2-pass coarse-backward + single-forward-ROI so memory stays
+  // tiny and we never re-decode full-res chunks repeatedly.
   if (backwardRange) {
     const [bStop, bStart] = backwardRange;
+    const backwardCount = bStart - bStop + 1;
     const frameBytes = Math.max(1, refRgb.width * refRgb.height * 3);
-    const chunkSize = Math.max(8, Math.min(32, Math.floor(MAX_BACKWARD_CHUNK_BYTES / frameBytes)));
-
     const seed = results[startFrom];
     const recentHistory: TrackedPoint[] = seed ? [seed] : [];
     let lastReliable = {
@@ -871,74 +964,319 @@ async function handleTrackPosition(
       scale: seed?.scale ?? 1,
     };
 
-    for (let chunkEnd = bStart; chunkEnd >= bStop; chunkEnd -= chunkSize) {
-      const chunkStart = Math.max(bStop, chunkEnd - chunkSize + 1);
-      const chunkFrames = new Map<number, RgbFrame>();
-      const startTs = Math.max(0, frames[chunkStart]!.timestamp - 1e-5);
-      const endTs = frames[chunkEnd]!.timestamp + 0.002;
-
-      for await (const sample of sink.samples(startTs, endTs)) {
-        if (requestId !== latestTrackRequestId) {
-          sample.close();
-          chunkFrames.clear();
-          return;
-        }
-        try {
-          const frameIdx = findNearestFrameIndex(frames, sample.timestamp);
-          if (frameIdx < chunkStart || frameIdx > chunkEnd || chunkFrames.has(frameIdx)) {
-            continue;
-          }
-          if (anchorMap.has(frameIdx)) {
-            continue;
-          }
-          chunkFrames.set(frameIdx, extractRgbFrameFromSample(sample, workCanvas, workCtx));
-        } finally {
-          sample.close();
+    const minBoxDim = Math.min(refBox.width, refBox.height);
+    let coarseFactor = 1;
+    for (const candidate of [4, 3, 2]) {
+      if (minBoxDim / candidate >= 12) {
+        const cW = Math.max(16, Math.round(refRgb.width / candidate));
+        const cH = Math.max(16, Math.round(refRgb.height / candidate));
+        if (backwardCount * cW * cH * 3 <= MAX_COARSE_CACHE_BYTES) {
+          coarseFactor = candidate;
+          break;
         }
       }
+    }
 
-      for (let frameIdx = chunkEnd; frameIdx >= chunkStart; frameIdx -= 1) {
-        if (requestId !== latestTrackRequestId) {
-          chunkFrames.clear();
-          return;
+    const useTwoPassCoarse =
+      isLargeFrame &&
+      coarseFactor >= 2 &&
+      backwardCount * frameBytes > MAX_BACKWARD_CHUNK_BYTES;
+
+    if (useTwoPassCoarse) {
+      const cW = Math.max(16, Math.round(refRgb.width / coarseFactor));
+      const cH = Math.max(16, Math.round(refRgb.height / coarseFactor));
+      const sx = cW / refRgb.width;
+      const sy = cH / refRgb.height;
+      const coarseCanvas = new OffscreenCanvas(cW, cH);
+      const coarseCtx = coarseCanvas.getContext('2d', { willReadFrequently: true });
+
+      if (coarseCtx) {
+        const coarseFrames = new Map<number, RgbFrame>();
+        const startTs = Math.max(0, frames[bStop]!.timestamp - 1e-5);
+        const endTs = frames[bStart]!.timestamp + 0.002;
+
+        // Pass 1: single forward decode into GPU-downsampled coarse frames.
+        let p1Count = 0;
+        for await (const sample of sink.samples(startTs, endTs)) {
+          if (requestId !== latestTrackRequestId) {
+            sample.close();
+            coarseFrames.clear();
+            return;
+          }
+          try {
+            const frameIdx = findNearestFrameIndex(frames, sample.timestamp);
+            if (frameIdx < bStop || frameIdx > bStart || coarseFrames.has(frameIdx)) continue;
+            coarseFrames.set(frameIdx, extractScaledRgbFromSample(sample, coarseCanvas, coarseCtx, cW, cH));
+            p1Count += 1;
+            if (p1Count % 6 === 0) {
+              post({
+                type: 'progress',
+                requestId,
+                stage: 'tracking',
+                fraction: 0.05 + (p1Count / Math.max(1, backwardCount)) * 0.25,
+                detail: `Scanning motion path (${p1Count}/${backwardCount})…`,
+              });
+            }
+          } finally {
+            sample.close();
+          }
         }
 
-        if (anchorMap.has(frameIdx) && results[frameIdx]) {
-          const anchorPt = results[frameIdx]!;
-          recentHistory.length = 0;
-          recentHistory.push(anchorPt);
-          lastReliable = { x: anchorPt.x, y: anchorPt.y, scale: anchorPt.scale };
+        // Build coarse reference patch (and coarse empty frame if marked) once.
+        const cRefBox = clampBoxToFrame(
+          {
+            x: refBox.x * sx,
+            y: refBox.y * sy,
+            width: Math.max(8, refBox.width * sx),
+            height: Math.max(8, refBox.height * sy),
+          },
+          cW,
+          cH,
+        );
+        const refSampleForCoarse = await sink.getSample(frames[refFrameIndex]!.timestamp);
+        let cRefRgb: RgbFrame | null = null;
+        if (refSampleForCoarse) {
+          try {
+            cRefRgb = extractScaledRgbFromSample(refSampleForCoarse, coarseCanvas, coarseCtx, cW, cH);
+          } finally {
+            refSampleForCoarse.close();
+          }
+        }
+        let cEmptyRgb: RgbFrame | null = null;
+        if (emptyFrameIndex !== null) {
+          const eSample = await sink.getSample(frames[emptyFrameIndex]!.timestamp);
+          if (eSample) {
+            try {
+              cEmptyRgb = extractScaledRgbFromSample(eSample, coarseCanvas, coarseCtx, cW, cH);
+            } finally {
+              eSample.close();
+            }
+          }
+        }
+
+        // Track backward through coarse frames in memory to get per-frame ROI seeds.
+        const coarseSeeds = new Map<number, { x: number; y: number; scale: number; score: number }>();
+        if (cRefRgb) {
+          const cMask = cEmptyRgb
+            ? buildBackgroundMask(cRefRgb, cEmptyRgb, cRefBox, config.maskColorThreshold).mask
+            : null;
+          const cTpl = extractTemplatePatch(cRefRgb, cRefBox, cMask);
+          const cPyr = buildTemplatePyramid(cTpl, config.pyramidMinDim, 2);
+          const cPyrCache = new Map<number, ReturnType<typeof buildTemplatePyramid>>();
+          const cCfg = {
+            ...config,
+            searchRadiusPx: Math.max(24, Math.ceil(config.searchRadiusPx / coarseFactor)),
+            maxPyramidLevel: 2,
+          };
+
+          let cLastX = lastReliable.x * sx;
+          let cLastY = lastReliable.y * sy;
+          let cLastScale = lastReliable.scale;
+          const cHist: TrackedPoint[] = seed
+            ? [{ ...seed, x: seed.x * sx, y: seed.y * sy }]
+            : [];
+
+          for (let frameIdx = bStart; frameIdx >= bStop; frameIdx -= 1) {
+            if (anchorMap.has(frameIdx) && results[frameIdx]) {
+              const ap = results[frameIdx]!;
+              cLastX = ap.x * sx;
+              cLastY = ap.y * sy;
+              cLastScale = ap.scale;
+              cHist.length = 0;
+              cHist.push({ ...ap, x: cLastX, y: cLastY });
+              continue;
+            }
+            const cFrame = coarseFrames.get(frameIdx);
+            coarseFrames.delete(frameIdx);
+            if (!cFrame) continue;
+            const cPred = predictNextCenter(cHist, frames[frameIdx]!.timestamp);
+            const cMatch = trackScale
+              ? trackPositionAndScale(
+                  cFrame,
+                  cRefRgb,
+                  cRefBox,
+                  cMask,
+                  cPred.x,
+                  cPred.y,
+                  cLastScale,
+                  cCfg,
+                  { emptyFrame: cEmptyRgb, pyramidCache: cPyrCache },
+                )
+              : { ...trackElementInFrame(cFrame, cPyr, cPred.x, cPred.y, cCfg), scale: 1 };
+
+            coarseSeeds.set(frameIdx, {
+              x: cMatch.centerX / sx,
+              y: cMatch.centerY / sy,
+              scale: cMatch.scale,
+              score: cMatch.score,
+            });
+            if (cMatch.score >= config.lowConfidenceThreshold) {
+              cLastX = cMatch.centerX;
+              cLastY = cMatch.centerY;
+              cLastScale = cMatch.scale;
+              cHist.push({
+                frameIndex: frameIdx,
+                timestamp: frames[frameIdx]!.timestamp,
+                x: cLastX,
+                y: cLastY,
+                scale: cLastScale,
+                opacity: null,
+                confidence: cMatch.score,
+                status: 'tracked',
+                usedFullFrameSearch: false,
+                visibleFraction: cMatch.visibleFraction,
+              });
+              if (cHist.length > 3) cHist.shift();
+            }
+          }
+        }
+        coarseFrames.clear();
+
+        // Pass 2: single forward decode, cropping only the padded ROI around each coarse seed!
+        const seenPass2 = new Set<number>();
+        for await (const sample of sink.samples(startTs, endTs)) {
+          if (requestId !== latestTrackRequestId) {
+            sample.close();
+            return;
+          }
+          let frameIdx = -1;
+          let outcome: { point: TrackedPoint; reliable: boolean } | null = null;
+          try {
+            frameIdx = findNearestFrameIndex(frames, sample.timestamp);
+            if (frameIdx < bStop || frameIdx > bStart || seenPass2.has(frameIdx)) continue;
+            seenPass2.add(frameIdx);
+
+            if (anchorMap.has(frameIdx) && results[frameIdx]) {
+              processed += 1;
+              reportProgress(frameIdx);
+              continue;
+            }
+
+            if (workCanvas.width !== refRgb.width || workCanvas.height !== refRgb.height) {
+              workCanvas.width = refRgb.width;
+              workCanvas.height = refRgb.height;
+            }
+            workCtx.clearRect(0, 0, refRgb.width, refRgb.height);
+            sample.draw(workCtx, 0, 0, refRgb.width, refRgb.height);
+
+            const cSeed = coarseSeeds.get(frameIdx);
+            const targetX = cSeed?.x ?? lastReliable.x;
+            const targetY = cSeed?.y ?? lastReliable.y;
+            const targetScale = cSeed?.scale ?? lastReliable.scale;
+            const pad = Math.max(48, Math.round(Math.max(refBox.width, refBox.height) * targetScale * 0.4));
+            const roi = extractRgbRoiFromCanvas(
+              workCtx,
+              refRgb.width,
+              refRgb.height,
+              targetX,
+              targetY,
+              (refBox.width * targetScale) / 2 + pad,
+              (refBox.height * targetScale) / 2 + pad,
+            );
+            outcome = measureFramePoint(
+              roi.rgb,
+              frameIdx,
+              recentHistory,
+              lastReliable,
+              cSeed ? { x: targetX, y: targetY, scale: targetScale } : undefined,
+              { x: roi.offsetX, y: roi.offsetY },
+            );
+            if (outcome.point.confidence < config.fullSearchThreshold && (!cSeed || cSeed.score >= 0.5)) {
+              const fullRgba = workCtx.getImageData(0, 0, refRgb.width, refRgb.height).data;
+              const fullRgb = rgbaToRgbFrame(fullRgba, refRgb.width, refRgb.height);
+              outcome = measureFramePoint(fullRgb, frameIdx, recentHistory, lastReliable);
+            }
+          } finally {
+            sample.close();
+          }
+
+          if (outcome && frameIdx >= 0) {
+            results[frameIdx] = outcome.point;
+            if (outcome.reliable) {
+              lastReliable = { x: outcome.point.x, y: outcome.point.y, scale: outcome.point.scale };
+            }
+            processed += 1;
+            reportProgress(frameIdx);
+          }
+        }
+      }
+    } else {
+      const chunkSize = Math.max(8, Math.min(32, Math.floor(MAX_BACKWARD_CHUNK_BYTES / frameBytes)));
+
+      for (let chunkEnd = bStart; chunkEnd >= bStop; chunkEnd -= chunkSize) {
+        const chunkStart = Math.max(bStop, chunkEnd - chunkSize + 1);
+        const chunkFrames = new Map<number, RgbFrame>();
+        const startTs = Math.max(0, frames[chunkStart]!.timestamp - 1e-5);
+        const endTs = frames[chunkEnd]!.timestamp + 0.002;
+
+        for await (const sample of sink.samples(startTs, endTs)) {
+          if (requestId !== latestTrackRequestId) {
+            sample.close();
+            chunkFrames.clear();
+            return;
+          }
+          try {
+            const frameIdx = findNearestFrameIndex(frames, sample.timestamp);
+            if (frameIdx < chunkStart || frameIdx > chunkEnd || chunkFrames.has(frameIdx)) {
+              continue;
+            }
+            if (anchorMap.has(frameIdx)) {
+              continue;
+            }
+            chunkFrames.set(frameIdx, extractRgbFrameFromSample(sample, workCanvas, workCtx));
+          } finally {
+            sample.close();
+          }
+        }
+
+        for (let frameIdx = chunkEnd; frameIdx >= chunkStart; frameIdx -= 1) {
+          if (requestId !== latestTrackRequestId) {
+            chunkFrames.clear();
+            return;
+          }
+
+          if (anchorMap.has(frameIdx) && results[frameIdx]) {
+            const anchorPt = results[frameIdx]!;
+            recentHistory.length = 0;
+            recentHistory.push(anchorPt);
+            lastReliable = { x: anchorPt.x, y: anchorPt.y, scale: anchorPt.scale };
+            processed += 1;
+            reportProgress(frameIdx);
+            continue;
+          }
+
+          const rgb = chunkFrames.get(frameIdx);
+          chunkFrames.delete(frameIdx);
+          if (!rgb) {
+            continue;
+          }
+
+          const { point, reliable } = measureFramePoint(rgb, frameIdx, recentHistory, lastReliable);
+          results[frameIdx] = point;
+
+          if (reliable) {
+            lastReliable = { x: point.x, y: point.y, scale: point.scale };
+            recentHistory.push(point);
+            if (recentHistory.length > 3) {
+              recentHistory.shift();
+            }
+          }
+
           processed += 1;
           reportProgress(frameIdx);
-          continue;
         }
 
-        const rgb = chunkFrames.get(frameIdx);
-        chunkFrames.delete(frameIdx);
-        if (!rgb) {
-          continue;
-        }
-
-        const { point, reliable } = measureFramePoint(rgb, frameIdx, recentHistory, lastReliable);
-        results[frameIdx] = point;
-
-        if (reliable) {
-          lastReliable = { x: point.x, y: point.y, scale: point.scale };
-          recentHistory.push(point);
-          if (recentHistory.length > 3) {
-            recentHistory.shift();
-          }
-        }
-
-        processed += 1;
-        reportProgress(frameIdx);
+        chunkFrames.clear();
       }
-
-      chunkFrames.clear();
     }
   }
 
   const finalPoints = results.filter((pt): pt is TrackedPoint => pt !== undefined);
+  const invisibleCandidateFrameIndices = detectInvisibleFrames(
+    finalPoints,
+    contrastRatios,
+    emptyFrameIndex,
+  );
   const elapsedMs = performance.now() - startedAtMs;
 
   if (requestId !== latestTrackRequestId) {
@@ -955,6 +1293,7 @@ async function handleTrackPosition(
       trackScale,
       maskKeptFraction,
       points: finalPoints,
+      invisibleCandidateFrameIndices,
       elapsedMs,
     }),
   });

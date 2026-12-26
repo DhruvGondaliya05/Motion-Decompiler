@@ -1,4 +1,5 @@
 import {
+  buildFramePyramid,
   buildTemplatePyramid,
   buildTemplateStats,
   type RgbFrame,
@@ -131,9 +132,49 @@ export function hasVisibleForeground(
 }
 
 /**
+ * Fast strided RGB standard-deviation check to skip expensive multi-scale sweeps on blank frames.
+ */
+export function frameHasDetail(frame: RgbFrame, minStdDev = 3): boolean {
+  const stride = 8;
+  let count = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  const d = frame.data;
+
+  for (let y = 0; y < frame.height; y += stride) {
+    const rowOff = y * frame.width;
+    for (let x = 0; x < frame.width; x += stride) {
+      const idx = (rowOff + x) * 3;
+      sumR += d[idx]!;
+      sumG += d[idx + 1]!;
+      sumB += d[idx + 2]!;
+      count += 1;
+    }
+  }
+  if (count < 2) return false;
+  const mR = sumR / count;
+  const mG = sumG / count;
+  const mB = sumB / count;
+  let sq = 0;
+  for (let y = 0; y < frame.height; y += stride) {
+    const rowOff = y * frame.width;
+    for (let x = 0; x < frame.width; x += stride) {
+      const idx = (rowOff + x) * 3;
+      const dr = d[idx]! - mR;
+      const dg = d[idx + 1]! - mG;
+      const db = d[idx + 2]! - mB;
+      sq += dr * dr + dg * dg + db * db;
+    }
+  }
+  return Math.sqrt(sq / (count * 3)) >= minStdDev;
+}
+
+/**
  * Jointly estimates position (x, y) and uniform scale (0.2x - 3.0x) about the centre
- * using a cached local scale hill-climb around `prevScale`, wide fallback only when
- * visible foreground exists and score is poor, and 3-point parabola refinement.
+ * using a precomputed frame pyramid, coarse-to-fine cached scale hill-climb around `prevScale`,
+ * wide fallback only when visible detail exists and score is poor, and guarded 3-point
+ * parabola refinement (only accepted when it genuinely improves the match score).
  */
 export function trackPositionAndScale(
   frame: RgbFrame,
@@ -149,9 +190,12 @@ export function trackPositionAndScale(
     readonly pyramidCache?: Map<number, TemplatePyramid>;
   },
 ): JointScaleMatch {
-  const stepLocal = Math.max(0.03, 2.0 / Math.max(refBox.width, refBox.height));
+  const maxDim = Math.max(refBox.width, refBox.height);
+  const stepCoarse = Math.max(0.025, 2.5 / maxDim);
+  const stepFine = Math.max(0.004, 0.75 / maxDim);
   const cache = options?.pyramidCache;
   const emptyFrame = options?.emptyFrame ?? null;
+  const framePyramid = buildFramePyramid(frame, config.maxPyramidLevel);
 
   const getPyramid = (s: number): TemplatePyramid => {
     const key = Math.round(s * 1000);
@@ -160,7 +204,7 @@ export function trackPositionAndScale(
     const tpl = resizeTemplateBilinear(refFrame, refBox, key / 1000, mask);
     const pyr = buildTemplatePyramid(tpl, config.pyramidMinDim, config.maxPyramidLevel);
     if (cache) {
-      if (cache.size >= 120) {
+      if (cache.size >= 160) {
         const firstKey = cache.keys().next().value;
         if (firstKey !== undefined) cache.delete(firstKey);
       }
@@ -182,10 +226,12 @@ export function trackPositionAndScale(
       ...(radiusOverride !== undefined ? { searchRadiusPx: radiusOverride } : {}),
       ...(!allowFullSearch ? { fullSearchThreshold: -1 } : {}),
     };
-    return trackElementInFrame(frame, pyr, cx, cy, localCfg);
+    return trackElementInFrame(frame, pyr, cx, cy, localCfg, framePyramid);
   };
 
-  const visible = emptyFrame ? hasVisibleForeground(frame, emptyFrame) : true;
+  const visible = emptyFrame
+    ? hasVisibleForeground(frame, emptyFrame)
+    : frameHasDetail(frame);
 
   let bestScale = prevScale;
   let bestMatch = evalScale(prevScale, predictedCenterX, predictedCenterY, undefined, visible);
@@ -199,31 +245,39 @@ export function trackPositionAndScale(
     };
   }
 
-  const probeRadius = Math.min(10, config.searchRadiusPx);
-  const tested = new Set<number>([Math.round(prevScale * 1000)]);
-  const probe = (s: number): SearchMatch => {
+  const probeRadius = Math.min(8, config.searchRadiusPx);
+  const tested = new Map<number, SearchMatch>([[Math.round(prevScale * 1000), bestMatch]]);
+  const probe = (s: number, radius = probeRadius): SearchMatch => {
     const clampedS = clamp(s, config.minScale, config.maxScale);
-    const m = evalScale(clampedS, bestMatch.centerX, bestMatch.centerY, probeRadius, false);
-    tested.add(Math.round(clampedS * 1000));
+    const key = Math.round(clampedS * 1000);
+    const existing = tested.get(key);
+    if (existing) return existing;
+    const m = evalScale(key / 1000, bestMatch.centerX, bestMatch.centerY, radius, false);
+    tested.set(key, m);
     if (m.score > bestMatch.score) {
       bestMatch = m;
-      bestScale = clampedS;
+      bestScale = key / 1000;
     }
     return m;
   };
 
-  const down1 = clamp(prevScale - stepLocal, config.minScale, config.maxScale);
-  const up1 = clamp(prevScale + stepLocal, config.minScale, config.maxScale);
+  // Explicitly probe exact reference scale 1.0 when close so resting frames never stay biased.
+  if (Math.abs(prevScale - 1.0) <= stepCoarse * 2.5 && 1.0 >= config.minScale && 1.0 <= config.maxScale) {
+    probe(1.0);
+  }
+
+  const down1 = clamp(prevScale - stepCoarse, config.minScale, config.maxScale);
+  const up1 = clamp(prevScale + stepCoarse, config.minScale, config.maxScale);
   const mDown = tested.has(Math.round(down1 * 1000)) ? null : probe(down1);
   const mUp = tested.has(Math.round(up1 * 1000)) ? null : probe(up1);
 
-  const shouldClimbDown = mDown !== null && bestScale === down1;
-  const shouldClimbUp = mUp !== null && bestScale === up1;
+  const shouldClimbDown = mDown !== null && bestScale === Math.round(down1 * 1000) / 1000;
+  const shouldClimbUp = mUp !== null && bestScale === Math.round(up1 * 1000) / 1000;
 
   if (shouldClimbDown || shouldClimbUp) {
     const dir = shouldClimbDown ? -1 : 1;
     for (let k = 2; k <= 5; k += 1) {
-      const candidate = clamp(prevScale + dir * k * stepLocal, config.minScale, config.maxScale);
+      const candidate = clamp(prevScale + dir * k * stepCoarse, config.minScale, config.maxScale);
       if (tested.has(Math.round(candidate * 1000))) break;
       const prevBest = bestMatch.score;
       const m = probe(candidate);
@@ -231,7 +285,7 @@ export function trackPositionAndScale(
     }
   } else if (bestMatch.score < config.fullSearchThreshold) {
     for (let k = -3; k <= 3; k += 1) {
-      const candidate = clamp(prevScale + k * stepLocal, config.minScale, config.maxScale);
+      const candidate = clamp(prevScale + k * stepCoarse, config.minScale, config.maxScale);
       if (tested.has(Math.round(candidate * 1000))) continue;
       probe(candidate);
     }
@@ -242,6 +296,7 @@ export function trackPositionAndScale(
       if (s < config.minScale || s > config.maxScale) continue;
       if (tested.has(Math.round(s * 1000))) continue;
       const m = evalScale(s, predictedCenterX, predictedCenterY, undefined, true);
+      tested.set(Math.round(s * 1000), m);
       if (m.score > bestMatch.score) {
         bestMatch = m;
         bestScale = s;
@@ -250,27 +305,50 @@ export function trackPositionAndScale(
     }
   }
 
-  // Evenly spaced 3-point parabola refinement around bestScale (guarantees distinct pixel dims).
-  const ds = Math.max(0.025, 1.5 / Math.max(refBox.width, refBox.height));
-  let refinedScale = bestScale;
-  if (bestScale - ds >= config.minScale && bestScale + ds <= config.maxScale) {
-    const minus = evalScale(bestScale - ds, bestMatch.centerX, bestMatch.centerY, 6, false);
-    const center = bestMatch;
-    const plus = evalScale(bestScale + ds, bestMatch.centerX, bestMatch.centerY, 6, false);
-    if (center.score >= minus.score && center.score >= plus.score) {
-      const offset = parabolicOffset(minus.score, center.score, plus.score);
-      refinedScale = clamp(bestScale + offset * ds, config.minScale, config.maxScale);
-    } else if (minus.score > plus.score && minus.score > center.score) {
-      refinedScale = clamp(bestScale - ds, config.minScale, config.maxScale);
-    } else if (plus.score > center.score) {
-      refinedScale = clamp(bestScale + ds, config.minScale, config.maxScale);
+  // Fine local refinement around bestScale (stepFine) so pixel-quantized masks lock onto true size.
+  const fineRadius = 3;
+  const fineCenter = bestScale;
+  const fDown = probe(fineCenter - stepFine, fineRadius);
+  const fUp = probe(fineCenter + stepFine, fineRadius);
+  if (fDown.score > bestMatch.score - 1e-12 && bestScale === Math.round(clamp(fineCenter - stepFine, config.minScale, config.maxScale) * 1000) / 1000) {
+    for (let k = 2; k <= 3; k += 1) {
+      const prevBest = bestMatch.score;
+      const m = probe(fineCenter - k * stepFine, fineRadius);
+      if (m.score <= prevBest) break;
+    }
+  } else if (fUp.score > bestMatch.score - 1e-12 && bestScale === Math.round(clamp(fineCenter + stepFine, config.minScale, config.maxScale) * 1000) / 1000) {
+    for (let k = 2; k <= 3; k += 1) {
+      const prevBest = bestMatch.score;
+      const m = probe(fineCenter + k * stepFine, fineRadius);
+      if (m.score <= prevBest) break;
     }
   }
 
-  const finalMatch =
-    Math.abs(refinedScale - bestScale) > 1e-4
-      ? evalScale(refinedScale, bestMatch.centerX, bestMatch.centerY, 6, false)
-      : bestMatch;
+  // Fine 3-point parabola refinement; accept ONLY if score strictly improves or matches bestMatch.
+  const ds = stepFine;
+  let refinedScale = bestScale;
+  let finalMatch = bestMatch;
+  if (bestScale - ds >= config.minScale && bestScale + ds <= config.maxScale) {
+    const minus = probe(bestScale - ds, fineRadius);
+    const plus = probe(bestScale + ds, fineRadius);
+    if (bestMatch.score >= minus.score && bestMatch.score >= plus.score) {
+      const offset = parabolicOffset(minus.score, bestMatch.score, plus.score);
+      const candidateScale = clamp(bestScale + offset * ds, config.minScale, config.maxScale);
+      if (Math.abs(candidateScale - bestScale) > 1e-4) {
+        const candidateMatch = evalScale(
+          candidateScale,
+          bestMatch.centerX,
+          bestMatch.centerY,
+          fineRadius,
+          false,
+        );
+        if (candidateMatch.score >= bestMatch.score) {
+          refinedScale = candidateScale;
+          finalMatch = candidateMatch;
+        }
+      }
+    }
+  }
 
   return {
     ...finalMatch,
