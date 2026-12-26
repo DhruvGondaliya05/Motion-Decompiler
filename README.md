@@ -149,9 +149,9 @@ Everything runs locally in your browser. The production build injects a strict C
 - **GSAP** + `CustomEase` (GSAP Standard "No Charge" license): lazy-loaded live preview on the GSAP export tab. Free for personal and commercial use; prohibits competing no-code visual builders.
 - **Instrument Sans** & **IBM Plex Mono** (SIL Open Font License 1.1, self-hosted via Fontsource): interface and monospace typography, bundled locally so no font requests leave the browser.
 
-## How it was built
+## Documentation
 
-AI-assisted, built with Antigravity following [`SPEC.md`](./SPEC.md) and [`AGENTS.md`](./AGENTS.md). See [`docs/learn/`](./docs/learn/) for step-by-step plain-English guides for Milestones 0 through 7.
+See [`SPEC.md`](./SPEC.md) for the technical specification and [`docs/learn/`](./docs/learn/) for step-by-step walkthroughs covering each part of the pipeline (frames, Test Lab, position tracking, curve fitting, scale & opacity, exports, and the interactive guide).
 
 ## License
 

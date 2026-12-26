@@ -32,7 +32,7 @@ Do not write "better than X" anywhere unless our own benchmark shows it on the s
 
 | Need | Choice | Reason |
 |---|---|---|
-| Language | TypeScript, strict mode | Catches mistakes the AI would otherwise ship |
+| Language | TypeScript, strict mode | Catches type and contract mistakes at compile time |
 | App | Vite + React | Static site, no server |
 | Video decoding | Mediabunny (on top of WebCodecs) | Gives every frame with an accurate timestamp; a `<video>` element can skip frames |
 | Heavy work | Web Worker | The interface stays responsive |
@@ -184,7 +184,7 @@ Later, not now: rotation, several elements and stagger, non-uniform scale, width
 
 - Small commits with clear messages (`feat:`, `fix:`, `test:`, `docs:`), pushed after each working step.
 - MIT license, `.gitignore`, no secrets, no personal or third-party recordings in the repo.
-- README: one-line description, live link, demo GIF, how to use, how it works (diagram), accuracy table with real results, comparison table, honest limits, how it was built (AI-assisted, with Antigravity).
+- README: one-line description, live link, demo GIF, how to use, how it works (diagram), accuracy table with real results, comparison table, honest limits, documentation links.
 
 ## 11. Known limits to state openly
 
