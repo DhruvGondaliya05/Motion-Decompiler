@@ -192,8 +192,10 @@ function extractScaledRgbFromSample(
   return rgbaToRgbFrame(rgba, targetW, targetH);
 }
 
-function extractRgbRoiFromCanvas(
-  ctx: OffscreenCanvasRenderingContext2D,
+function extractRgbRoiDirectFromSample(
+  sample: VideoSample,
+  roiCanvas: OffscreenCanvas,
+  roiCtx: OffscreenCanvasRenderingContext2D,
   frameW: number,
   frameH: number,
   centerX: number,
@@ -207,7 +209,13 @@ function extractRgbRoiFromCanvas(
   const y1 = Math.min(frameH, Math.ceil(centerY + halfH));
   const w = Math.max(1, x1 - x0);
   const h = Math.max(1, y1 - y0);
-  const rgba = ctx.getImageData(x0, y0, w, h).data;
+  if (roiCanvas.width !== w || roiCanvas.height !== h) {
+    roiCanvas.width = w;
+    roiCanvas.height = h;
+  }
+  roiCtx.clearRect(0, 0, w, h);
+  sample.draw(roiCtx, x0, y0, w, h, 0, 0, w, h);
+  const rgba = roiCtx.getImageData(0, 0, w, h).data;
   return { rgb: rgbaToRgbFrame(rgba, w, h), offsetX: x0, offsetY: y0 };
 }
 
@@ -765,6 +773,8 @@ async function handleTrackPosition(
   const contrastRatios = new Map<number, number>();
   const refStdDev = Math.max(1e-6, detail.stdDev);
   const isLargeFrame = refRgb.width * refRgb.height > LARGE_FRAME_PIXELS;
+  const roiCanvas = isLargeFrame ? new OffscreenCanvas(1, 1) : null;
+  const roiCtx = roiCanvas ? roiCanvas.getContext('2d', { willReadFrequently: true }) : null;
 
   const measureFramePoint = (
     rgb: RgbFrame,
@@ -897,17 +907,13 @@ async function handleTrackPosition(
           continue;
         }
 
-        if (isLargeFrame) {
-          if (workCanvas.width !== refRgb.width || workCanvas.height !== refRgb.height) {
-            workCanvas.width = refRgb.width;
-            workCanvas.height = refRgb.height;
-          }
-          workCtx.clearRect(0, 0, refRgb.width, refRgb.height);
-          sample.draw(workCtx, 0, 0, refRgb.width, refRgb.height);
+        if (isLargeFrame && roiCanvas && roiCtx) {
           const pred = predictNextCenter(recentHistory, frames[frameIdx]!.timestamp);
           const pad = Math.max(84, Math.round(Math.max(refBox.width, refBox.height) * lastReliable.scale * 0.85));
-          const roi = extractRgbRoiFromCanvas(
-            workCtx,
+          const roi = extractRgbRoiDirectFromSample(
+            sample,
+            roiCanvas,
+            roiCtx,
             refRgb.width,
             refRgb.height,
             pred.x,
@@ -920,8 +926,7 @@ async function handleTrackPosition(
             y: roi.offsetY,
           });
           if (outcome.point.confidence < config.fullSearchThreshold) {
-            const fullRgba = workCtx.getImageData(0, 0, refRgb.width, refRgb.height).data;
-            const fullRgb = rgbaToRgbFrame(fullRgba, refRgb.width, refRgb.height);
+            const fullRgb = extractRgbFrameFromSample(sample, workCanvas, workCtx);
             outcome = measureFramePoint(fullRgb, frameIdx, recentHistory, lastReliable);
           }
         } else {
@@ -1152,39 +1157,44 @@ async function handleTrackPosition(
               continue;
             }
 
-            if (workCanvas.width !== refRgb.width || workCanvas.height !== refRgb.height) {
-              workCanvas.width = refRgb.width;
-              workCanvas.height = refRgb.height;
-            }
-            workCtx.clearRect(0, 0, refRgb.width, refRgb.height);
-            sample.draw(workCtx, 0, 0, refRgb.width, refRgb.height);
-
             const cSeed = coarseSeeds.get(frameIdx);
             const targetX = cSeed?.x ?? lastReliable.x;
             const targetY = cSeed?.y ?? lastReliable.y;
             const targetScale = cSeed?.scale ?? lastReliable.scale;
             const pad = Math.max(48, Math.round(Math.max(refBox.width, refBox.height) * targetScale * 0.4));
-            const roi = extractRgbRoiFromCanvas(
-              workCtx,
-              refRgb.width,
-              refRgb.height,
-              targetX,
-              targetY,
-              (refBox.width * targetScale) / 2 + pad,
-              (refBox.height * targetScale) / 2 + pad,
-            );
-            outcome = measureFramePoint(
-              roi.rgb,
-              frameIdx,
-              recentHistory,
-              lastReliable,
-              cSeed ? { x: targetX, y: targetY, scale: targetScale } : undefined,
-              { x: roi.offsetX, y: roi.offsetY },
-            );
-            if (outcome.point.confidence < config.fullSearchThreshold && (!cSeed || cSeed.score >= 0.5)) {
-              const fullRgba = workCtx.getImageData(0, 0, refRgb.width, refRgb.height).data;
-              const fullRgb = rgbaToRgbFrame(fullRgba, refRgb.width, refRgb.height);
-              outcome = measureFramePoint(fullRgb, frameIdx, recentHistory, lastReliable);
+            if (roiCanvas && roiCtx) {
+              const roi = extractRgbRoiDirectFromSample(
+                sample,
+                roiCanvas,
+                roiCtx,
+                refRgb.width,
+                refRgb.height,
+                targetX,
+                targetY,
+                (refBox.width * targetScale) / 2 + pad,
+                (refBox.height * targetScale) / 2 + pad,
+              );
+              outcome = measureFramePoint(
+                roi.rgb,
+                frameIdx,
+                recentHistory,
+                lastReliable,
+                cSeed ? { x: targetX, y: targetY, scale: targetScale } : undefined,
+                { x: roi.offsetX, y: roi.offsetY },
+              );
+              if (outcome.point.confidence < config.fullSearchThreshold && (!cSeed || cSeed.score >= 0.5)) {
+                const fullRgb = extractRgbFrameFromSample(sample, workCanvas, workCtx);
+                outcome = measureFramePoint(fullRgb, frameIdx, recentHistory, lastReliable);
+              }
+            } else {
+              const fullRgb = extractRgbFrameFromSample(sample, workCanvas, workCtx);
+              outcome = measureFramePoint(
+                fullRgb,
+                frameIdx,
+                recentHistory,
+                lastReliable,
+                cSeed ? { x: targetX, y: targetY, scale: targetScale } : undefined,
+              );
             }
           } finally {
             sample.close();
