@@ -6,13 +6,13 @@ A browser-only tool that turns a short screen recording of a UI animation into m
 
 ## Status
 
-**Release v0.1 (Milestone 4 complete):** Full end-to-end pipeline working in the browser—load video (or click **Try a sample** / open **Test Lab**), draw a box, track position with sub-pixel RGB ZNCC, fit **cubic-bezier** / **spring** / **CSS `linear()`** with deterministic multi-start Nelder–Mead and Huber loss, verify with a synced progress + error graph and dashed ghost-box overlay, adjust recording scale & slow-motion, preview live, and copy clean CSS `@keyframes`.
+**Milestone 5 complete:** Full browser-only decompiler measuring **position**, **uniform scale (`0.2×–3×`)**, and **least-squares opacity (with empty background frame)**—plus sub-pixel RGB ZNCC tracking, **cubic-bezier** / **spring** / **CSS `linear()`** curve fitting, synced `X | Y | Scale | Opacity` progress/error graphs, scaling/fading ghost-box proof overlay, recording-scale & slow-motion controls, Web Animations API live preview, and combined CSS `@keyframes` export.
 
-Scale & opacity tracking, GSAP/Motion/JSON exports, and the interactive "How it works" guide come in Milestones 5–7. See [SPEC.md](./SPEC.md) and [docs/learn/04-fitting-and-export.md](./docs/learn/04-fitting-and-export.md).
+GSAP/Motion/JSON exports and the interactive "How it works" guide come in Milestones 6–7. See [SPEC.md](./SPEC.md) and [docs/learn/05-scale-and-opacity.md](./docs/learn/05-scale-and-opacity.md).
 
 ## Test Lab accuracy (real H.264 MP4 → track → fit in Chromium)
 
-Measured automatically by Playwright (`tests/e2e/milestone-3.spec.ts` and `tests/e2e/milestone-4.spec.ts`). Real screen recordings with blur and phone compression are harder than synthetic clips.
+Measured automatically by Playwright (`tests/e2e/milestone-3.spec.ts`, `tests/e2e/milestone-4.spec.ts`, and `tests/e2e/milestone-5.spec.ts`). Real screen recordings with blur and phone compression are harder than synthetic clips.
 
 ### Position tracking (Milestone 3, target `≤ 1 px`)
 
@@ -45,9 +45,19 @@ Measured automatically by Playwright (`tests/e2e/milestone-3.spec.ts` and `tests
 | Spring (critical) | Spring | 0.01% (PASS) | 0.0 ms / 0.00f (PASS) | 0.0% / 0.0% (PASS) |
 | Spring (heavy) | Spring | 0.03% (PASS) | 0.0 ms / 0.00f (PASS) | 0.7% / 0.7% (PASS) |
 | 30 fps recording (`expo`) | Bezier | 0.03% (PASS) | 88.0 ms / **2.64f (MISS)** | — |
-| Uneven frame timing | Bezier | 0.02% (PASS) | 4.6 ms / 0.27f (PASS) | — |
+| Uneven frame timing | Bezier | 0.02% (PASS) | 7.5 ms / 0.44f (PASS) | — |
 
 *Why the two duration misses happen:* `cubic-bezier(0.16, 1, 0.3, 1)` sits within a tenth of a pixel of its final spot across its long flat tail, so durations ~35–88 ms apart trace almost the exact same curve (`0.01%–0.03%` difference). The `≤ 1 frame` target is kept unchanged and reported plainly.
+
+### Scale & opacity (Milestone 5)
+
+| Case | Position (avg / worst) | Scale err (avg / worst) | Opacity err (avg / worst) | Worst curve err | Duration err |
+|---|---:|---:|---:|---:|---:|
+| Scale (`0.5× → 1×`) | 0.01 / 0.08 px (PASS) | 0.002× / 0.015× | not measured (no empty frame) | 0.99% (PASS) | 148.7 ms / **8.92f (MISS)** |
+| Fade (`0 → 1`) | 0.01 / 0.04 px (PASS) | — (scale off) | 0.1% / 1.1% | 0.45% (PASS) | 16.0 ms / 0.96f (PASS) |
+| Combined (`slide + scale + fade`) | 0.04 / 0.15 px (PASS) | 0.002× / 0.012× | 0.2% / 0.9% | X: **14.11% (MISS)** · Opacity: 0.67% (PASS) | X: 50.9 ms / **3.05f (MISS)** · Opacity: 97.7 ms / **5.86f (MISS)** |
+
+*Honest notes on Milestone 5 misses:* On `scale` and `combined` Opacity, the fast exponential ease-out curves flatten out near `1.0`, so curve shape fits cleanly (`0.99%` and `0.67%`) while duration is harder to pin down (`> 1 frame`). On `combined`, the first ~17 ms of sliding and scaling happen while opacity is still below 25% (held as `low-opacity`), so X, Y, and Scale fits only see frames after the card becomes visible and therefore miss the hidden launch portion against the full ground-truth curve.
 
 ## Run locally
 
