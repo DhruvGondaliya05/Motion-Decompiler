@@ -17,8 +17,8 @@ export function ClipInspector({ metadata, groundTruth, onOpenTestLab }: ClipInsp
     metadata.codedHeight !== metadata.displayHeight;
 
   return (
-    <aside className="inspector" aria-label="Clip details">
-      <div className="inspector-header">
+    <aside className="rail-section rail-section-last" aria-label="Clip details">
+      <div className="rail-header">
         <h2 className="inspector-title">Video file</h2>
         <span
           className="timing-badge"
@@ -31,7 +31,7 @@ export function ClipInspector({ metadata, groundTruth, onOpenTestLab }: ClipInsp
 
       {groundTruth ? (
         <div className="truth-attached-card" data-testid="ground-truth-badge">
-          <p className="truth-attached-title">Practice clip · known answer attached</p>
+          <p className="truth-attached-title">Practice clip (known answer attached)</p>
           <p className="truth-attached-detail">{formatCurveSummary(groundTruth.curve)}</p>
           <button type="button" className="inline-link-button" onClick={onOpenTestLab}>
             Browse practice clips
@@ -53,7 +53,7 @@ export function ClipInspector({ metadata, groundTruth, onOpenTestLab }: ClipInsp
       <details className="drawer">
         <summary className="drawer-summary">
           <span>
-            {metadata.displayWidth} × {metadata.displayHeight} · {formatSeconds(metadata.durationSec)} ·{' '}
+            {metadata.displayWidth} × {metadata.displayHeight}, {formatSeconds(metadata.durationSec)},{' '}
             {metadata.frameCount} frames
           </span>
           <IconChevron size={14} className="drawer-chevron" />

@@ -232,8 +232,8 @@ export function ExportPanel({
     .join(', ');
 
   return (
-    <section className="export-panel" aria-label="Fitted result and code export">
-      <div className="tracking-header">
+    <section className="rail-section" aria-label="Fitted result and code export">
+      <div className="rail-header">
         <div className="step-badge-title">
           <span className="step-circle">3</span>
           <h2 className="inspector-title">Copy your code</h2>
@@ -305,7 +305,7 @@ export function ExportPanel({
         </div>
         {format === 'json' ? (
           <p className="export-subnote">
-            {trackingResult.points.length} frames · Axes: {measuredAxesLabel || 'none'} · Opacity:{' '}
+            {trackingResult.points.length} frames, axes: {measuredAxesLabel || 'none'}, opacity:{' '}
             {trackingResult.emptyFrameIndex !== null ? 'measured' : 'null (not measured)'}
           </p>
         ) : format === 'gsap' ? (
@@ -366,7 +366,7 @@ export function ExportPanel({
             >
               <div className="candidate-top">
                 <span className="candidate-name">
-                  Smooth curve (bezier) {recommendation === 'bezier' ? '· Best fit' : ''}
+                  Smooth curve (bezier){recommendation === 'bezier' ? ' — best fit' : ''}
                 </span>
                 <span className="mono-num candidate-err">
                   {bezier.avgErrorPct.toFixed(2)}% err
@@ -374,7 +374,7 @@ export function ExportPanel({
               </div>
               <span className="candidate-params">
                 ({bezier.x1.toFixed(2)}, {bezier.y1.toFixed(2)}, {bezier.x2.toFixed(2)},{' '}
-                {bezier.y2.toFixed(2)}) · {(bezier.durationSec * 1000).toFixed(0)} ms
+                {bezier.y2.toFixed(2)}), {(bezier.durationSec * 1000).toFixed(0)} ms
               </span>
             </button>
 
@@ -386,14 +386,14 @@ export function ExportPanel({
             >
               <div className="candidate-top">
                 <span className="candidate-name">
-                  Spring (physics) {recommendation === 'spring' ? '· Best fit' : ''}
+                  Spring (physics){recommendation === 'spring' ? ' — best fit' : ''}
                 </span>
                 <span className="mono-num candidate-err">
                   {spring.avgErrorPct.toFixed(2)}% err
                 </span>
               </div>
               <span className="candidate-params">
-                stiffness {spring.stiffness.toFixed(1)}, damping {spring.damping.toFixed(1)}, mass 1 ·{' '}
+                stiffness {spring.stiffness.toFixed(1)}, damping {spring.damping.toFixed(1)}, mass 1,{' '}
                 {(spring.settleDurationSec * 1000).toFixed(0)} ms
               </span>
             </button>
@@ -407,14 +407,14 @@ export function ExportPanel({
               >
                 <div className="candidate-top">
                   <span className="candidate-name">
-                    Exact path (linear()) {recommendation === 'linear' ? '· Best fit' : ''}
+                    Exact path (linear()){recommendation === 'linear' ? ' — best fit' : ''}
                   </span>
                   <span className="mono-num candidate-err">
                     {linear.avgErrorPct.toFixed(2)}% err
                   </span>
                 </div>
                 <span className="candidate-params">
-                  {linear.stops.length} simplified stops · {(linear.durationSec * 1000).toFixed(0)} ms
+                  {linear.stops.length} simplified stops, {(linear.durationSec * 1000).toFixed(0)} ms
                 </span>
               </button>
             ) : null}
@@ -494,7 +494,7 @@ export function ExportPanel({
 
       {benchmark ? (
         <div
-          className="accuracy-card"
+          className="accuracy-block"
           data-pass={
             benchmark.passedCurveTarget &&
             benchmark.passedDurationTarget &&

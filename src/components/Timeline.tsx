@@ -24,6 +24,7 @@ interface TimelineProps {
   readonly trackPoints: readonly TrackedPoint[];
   readonly onSelectIndex: (index: number) => void;
   readonly onTogglePlay: () => void;
+  readonly onScrubStateChange?: (scrubbing: boolean) => void;
 }
 
 const TRACK_SVG_WIDTH = 1000;
@@ -42,6 +43,7 @@ export function Timeline({
   trackPoints,
   onSelectIndex,
   onTogglePlay,
+  onScrubStateChange,
 }: TimelineProps) {
   const filmstripWrapRef = useRef<HTMLDivElement | null>(null);
   const [stripWidth, setStripWidth] = useState(760);
@@ -68,6 +70,10 @@ export function Timeline({
   const playheadX = progressRatio * TRACK_SVG_WIDTH;
   const currentGapIrregular = isIrregularGap(currentFrame?.deltaMs ?? null, timing.medianGapMs);
 
+  const firstTsMs = (frames[0]?.timestamp ?? 0) * 1000;
+  const lastTsMs = (frames[lastIndex]?.timestamp ?? 0) * 1000;
+  const midTsMs = (firstTsMs + lastTsMs) / 2;
+
   const thumbnailUrls = useMemo(
     () =>
       filmstrip.map((item) => ({
@@ -84,7 +90,10 @@ export function Timeline({
     if (thumbnailUrls.length === 0) return [];
     const aspect = thumbnailUrls[0]!.aspect || 16 / 9;
     const targetThumbWidth = Math.max(46, Math.round(PLAYHEAD_SVG_HEIGHT * aspect));
-    const maxCount = Math.max(3, Math.min(thumbnailUrls.length, Math.floor(stripWidth / targetThumbWidth)));
+    const maxCount = Math.max(
+      3,
+      Math.min(thumbnailUrls.length, Math.floor(stripWidth / targetThumbWidth)),
+    );
     if (maxCount >= thumbnailUrls.length) {
       return thumbnailUrls;
     }
@@ -115,6 +124,71 @@ export function Timeline({
   const maxGapForScale = Math.max(timing.maxGapMs ?? 1, (timing.medianGapMs ?? 1) * 1.4, 1);
   const hasMarkers = trackPoints.length > 0 || refFrameIndex !== null || emptyFrameIndex !== null;
 
+  // Memoize static SVG bar lists so 60fps playback/scrub only updates the playhead line.
+  const confidenceBars = useMemo(
+    () =>
+      frames.map((frame) => {
+        const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
+        const segW = Math.max(2, TRACK_SVG_WIDTH / Math.max(1, totalFrames));
+        const pt = trackByFrame.get(frame.index);
+        let cls = 'conf-seg';
+        if (frame.index === refFrameIndex) {
+          cls = 'conf-seg conf-ref';
+        } else if (frame.index === emptyFrameIndex) {
+          cls = 'conf-seg conf-empty';
+        } else if (pt?.status === 'manual') {
+          cls = 'conf-seg conf-manual';
+        } else if (pt?.status === 'low-opacity') {
+          cls = 'conf-seg conf-opacity';
+        } else if (pt?.status === 'low-confidence') {
+          cls = 'conf-seg conf-low';
+        } else if (pt?.status === 'partial-edge') {
+          cls = 'conf-seg conf-partial';
+        } else if (pt?.status === 'tracked') {
+          cls = 'conf-seg conf-ok';
+        }
+        return (
+          <rect
+            key={frame.index}
+            x={Math.max(0, x - segW / 2)}
+            y={1}
+            width={segW}
+            height={CONF_SVG_HEIGHT - 2}
+            className={cls}
+          />
+        );
+      }),
+    [emptyFrameIndex, frames, lastIndex, refFrameIndex, totalFrames, trackByFrame],
+  );
+
+  const gapBars = useMemo(
+    () =>
+      frames.slice(1).map((frame) => {
+        const delta = frame.deltaMs ?? 0;
+        const barHeight = Math.max(
+          3,
+          Math.min(GAP_SVG_HEIGHT - 2, (delta / maxGapForScale) * (GAP_SVG_HEIGHT - 6)),
+        );
+        const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
+        const barWidth = Math.max(
+          2,
+          Math.min(10, TRACK_SVG_WIDTH / Math.max(1, totalFrames) - 1),
+        );
+        const irregular = isIrregularGap(delta, timing.medianGapMs);
+        return (
+          <rect
+            key={frame.index}
+            x={Math.max(0, x - barWidth / 2)}
+            y={GAP_SVG_HEIGHT - barHeight}
+            width={barWidth}
+            height={barHeight}
+            className={irregular ? 'gap-bar gap-bar-irregular' : 'gap-bar'}
+          />
+        );
+      }),
+    [frames, lastIndex, maxGapForScale, timing.medianGapMs, totalFrames],
+  );
+
   return (
     <section className="timeline-dock" aria-label="Frame timeline">
       <div className="timeline-toolbar">
@@ -127,7 +201,7 @@ export function Timeline({
             aria-label="First frame"
             title="First frame (Home)"
           >
-            <IconSkipStart size={15} />
+            <IconSkipStart size={14} />
           </button>
           <button
             type="button"
@@ -137,7 +211,7 @@ export function Timeline({
             aria-label="Previous frame"
             title="Previous frame (Left Arrow)"
           >
-            <IconStepBack size={16} />
+            <IconStepBack size={15} />
           </button>
           <button
             type="button"
@@ -146,7 +220,7 @@ export function Timeline({
             aria-pressed={isPlaying}
             disabled={totalFrames < 2}
           >
-            {isPlaying ? <IconPause size={14} /> : <IconPlay size={14} />}
+            {isPlaying ? <IconPause size={13} /> : <IconPlay size={13} />}
             <span>{isPlaying ? 'Pause' : 'Play'}</span>
           </button>
           <button
@@ -157,7 +231,7 @@ export function Timeline({
             aria-label="Next frame"
             title="Next frame (Right Arrow)"
           >
-            <IconStepForward size={16} />
+            <IconStepForward size={15} />
           </button>
           <button
             type="button"
@@ -167,7 +241,7 @@ export function Timeline({
             aria-label="Last frame"
             title="Last frame (End)"
           >
-            <IconSkipEnd size={15} />
+            <IconSkipEnd size={14} />
           </button>
         </div>
 
@@ -197,11 +271,17 @@ export function Timeline({
         </div>
 
         <p className="shortcut-hint" aria-label="Keyboard shortcuts">
-          <kbd>←</kbd> <kbd>→</kbd> step · <kbd>Shift</kbd> ±10 · <kbd>Space</kbd> play
+          <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Shift</kbd> ±10, <kbd>Space</kbd> play
         </p>
       </div>
 
       <div className="scrubber-stack">
+        <div className="time-ruler" aria-hidden="true">
+          <span className="mono-num">{firstTsMs.toFixed(0)} ms</span>
+          <span className="mono-num">{midTsMs.toFixed(0)} ms</span>
+          <span className="mono-num">{lastTsMs.toFixed(0)} ms</span>
+        </div>
+
         <div ref={filmstripWrapRef} className="filmstrip-wrap">
           <div className="filmstrip-row" aria-hidden="true">
             {visibleThumbnails.map((thumb) => (
@@ -233,6 +313,10 @@ export function Timeline({
             step={1}
             value={currentIndex}
             aria-label="Frame scrubber"
+            onPointerDown={() => onScrubStateChange?.(true)}
+            onPointerUp={() => onScrubStateChange?.(false)}
+            onPointerCancel={() => onScrubStateChange?.(false)}
+            onBlur={() => onScrubStateChange?.(false)}
             onChange={(event) => onSelectIndex(Number(event.target.value))}
           />
         </div>
@@ -245,37 +329,7 @@ export function Timeline({
             role="img"
             aria-label="Tracking confidence strip across frames."
           >
-            {frames.map((frame) => {
-              const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
-              const segW = Math.max(2, TRACK_SVG_WIDTH / Math.max(1, totalFrames));
-              const pt = trackByFrame.get(frame.index);
-              let cls = 'conf-seg';
-              if (frame.index === refFrameIndex) {
-                cls = 'conf-seg conf-ref';
-              } else if (frame.index === emptyFrameIndex) {
-                cls = 'conf-seg conf-empty';
-              } else if (pt?.status === 'manual') {
-                cls = 'conf-seg conf-manual';
-              } else if (pt?.status === 'low-opacity') {
-                cls = 'conf-seg conf-opacity';
-              } else if (pt?.status === 'low-confidence') {
-                cls = 'conf-seg conf-low';
-              } else if (pt?.status === 'partial-edge') {
-                cls = 'conf-seg conf-partial';
-              } else if (pt?.status === 'tracked') {
-                cls = 'conf-seg conf-ok';
-              }
-              return (
-                <rect
-                  key={frame.index}
-                  x={Math.max(0, x - segW / 2)}
-                  y={1}
-                  width={segW}
-                  height={CONF_SVG_HEIGHT - 2}
-                  className={cls}
-                />
-              );
-            })}
+            {confidenceBars}
             <line x1={playheadX} y1="0" x2={playheadX} y2={CONF_SVG_HEIGHT} className="gap-cursor" />
           </svg>
         ) : null}
@@ -320,38 +374,7 @@ export function Timeline({
                     className="gap-median-line"
                   />
                 ) : null}
-
-                {frames.slice(1).map((frame) => {
-                  const delta = frame.deltaMs ?? 0;
-                  const barHeight = Math.max(
-                    3,
-                    Math.min(GAP_SVG_HEIGHT - 2, (delta / maxGapForScale) * (GAP_SVG_HEIGHT - 6)),
-                  );
-                  const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
-                  const barWidth = Math.max(
-                    2,
-                    Math.min(10, TRACK_SVG_WIDTH / Math.max(1, totalFrames) - 1),
-                  );
-                  const irregular = isIrregularGap(delta, timing.medianGapMs);
-                  const active = frame.index === currentIndex;
-                  return (
-                    <rect
-                      key={frame.index}
-                      x={Math.max(0, x - barWidth / 2)}
-                      y={GAP_SVG_HEIGHT - barHeight}
-                      width={barWidth}
-                      height={barHeight}
-                      className={
-                        active
-                          ? 'gap-bar gap-bar-active'
-                          : irregular
-                            ? 'gap-bar gap-bar-irregular'
-                            : 'gap-bar'
-                      }
-                    />
-                  );
-                })}
-
+                {gapBars}
                 <line x1={playheadX} y1="0" x2={playheadX} y2={GAP_SVG_HEIGHT} className="gap-cursor" />
               </svg>
             </div>

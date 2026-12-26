@@ -74,6 +74,7 @@ export function App() {
   const [isDecodingFrame, setIsDecodingFrame] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
 
   // Milestone 3: position tracking state
   const [isDrawingBox, setIsDrawingBox] = useState(false);
@@ -142,6 +143,7 @@ export function App() {
     setRoute(nextRoute);
     if (nextRoute !== 'viewer') {
       setIsPlaying(false);
+      setIsScrubbing(false);
     }
     const targetHash = nextRoute === 'test-lab' ? '#/test-lab' : '#/';
     if (window.location.hash !== targetHash) {
@@ -224,6 +226,7 @@ export function App() {
       }
 
       setIsPlaying(false);
+      setIsScrubbing(false);
       resetTrackingState();
       setClip(null);
       setGroundTruth(null);
@@ -296,6 +299,7 @@ export function App() {
 
   const handleCloseClip = useCallback(async () => {
     setIsPlaying(false);
+    setIsScrubbing(false);
     resetTrackingState();
     setClip(null);
     setGroundTruth(null);
@@ -312,7 +316,7 @@ export function App() {
   }, [replaceBitmap, replaceVideoUrl, resetTrackingState]);
 
   useEffect(() => {
-    if (!clip || isPlaying) {
+    if (!clip || isPlaying || isScrubbing) {
       return;
     }
     const client = clientRef.current;
@@ -353,7 +357,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [clip, currentIndex, isPlaying, replaceBitmap]);
+  }, [clip, currentIndex, isPlaying, isScrubbing, replaceBitmap]);
 
   const handlePlaybackTime = useCallback(
     (timeSec: number) => {
@@ -647,6 +651,11 @@ export function App() {
                 Test Lab
               </button>
             </nav>
+            {route === 'viewer' && clip ? (
+              <span className="topbar-clip-name" title={clip.metadata.fileName}>
+                {clip.metadata.fileName}
+              </span>
+            ) : null}
           </div>
 
           <div className="topbar-actions">
@@ -690,6 +699,7 @@ export function App() {
                 metadata={clip.metadata}
                 videoUrl={videoUrl}
                 isPlaying={isPlaying}
+                isScrubbing={isScrubbing}
                 currentFrame={currentFrame}
                 bitmap={bitmap}
                 isDecodingFrame={isDecodingFrame}
@@ -705,6 +715,7 @@ export function App() {
                 onManualDragCenter={handleManualDragCenter}
                 onPlaybackTime={handlePlaybackTime}
                 onPlaybackEnded={handlePlaybackEnded}
+                onJumpToEnd={() => handleSelectFrameIndex(clip.frames.length - 1)}
               />
 
               <Timeline
@@ -718,6 +729,7 @@ export function App() {
                 trackPoints={trackingResult?.points ?? []}
                 onSelectIndex={handleSelectFrameIndex}
                 onTogglePlay={handleTogglePlay}
+                onScrubStateChange={setIsScrubbing}
               />
 
               {motionFit && activeAxisFit ? (
@@ -735,32 +747,24 @@ export function App() {
                   onSelectChoice={setSelectedChoiceOverride}
                   onToggleGhostOverlay={() => setShowGhostOverlay((v) => !v)}
                   onScrubToFrame={handleSelectFrameIndex}
+                  onScrubStateChange={setIsScrubbing}
                 />
               ) : null}
             </div>
 
             <aside className="inspector-rail" aria-label="Tracking and export controls">
-              <div className="stepper-card" aria-label="Workflow progress">
-                <div
-                  className="stepper-item"
-                  data-state={refBox ? 'done' : 'active'}
-                >
-                  <span className="stepper-num">{refBox ? '✓ Step 1' : 'Step 1'}</span>
-                  <span className="stepper-label">Select</span>
+              <div className="stepper-bar" aria-label="Workflow progress">
+                <div className="stepper-item" data-state={refBox ? 'done' : 'active'}>
+                  <span className="stepper-step">1 Select</span>
                 </div>
                 <div
                   className="stepper-item"
                   data-state={trackingResult ? 'done' : refBox ? 'active' : 'pending'}
                 >
-                  <span className="stepper-num">{trackingResult ? '✓ Step 2' : 'Step 2'}</span>
-                  <span className="stepper-label">Measure</span>
+                  <span className="stepper-step">2 Measure</span>
                 </div>
-                <div
-                  className="stepper-item"
-                  data-state={motionFit ? 'active' : 'pending'}
-                >
-                  <span className="stepper-num">Step 3</span>
-                  <span className="stepper-label">Copy code</span>
+                <div className="stepper-item" data-state={motionFit ? 'active' : 'pending'}>
+                  <span className="stepper-step">3 Export</span>
                 </div>
               </div>
 

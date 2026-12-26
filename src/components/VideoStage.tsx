@@ -10,6 +10,7 @@ interface VideoStageProps {
   readonly metadata: ClipMetadata;
   readonly videoUrl: string | null;
   readonly isPlaying: boolean;
+  readonly isScrubbing: boolean;
   readonly currentFrame: FrameEntry;
   readonly bitmap: ImageBitmap | null;
   readonly isDecodingFrame: boolean;
@@ -30,6 +31,7 @@ interface VideoStageProps {
   readonly onManualDragCenter: (frameIndex: number, centerX: number, centerY: number) => void;
   readonly onPlaybackTime: (timeSec: number) => void;
   readonly onPlaybackEnded: () => void;
+  readonly onJumpToEnd: () => void;
 }
 
 interface DragState {
@@ -46,6 +48,7 @@ export function VideoStage({
   metadata,
   videoUrl,
   isPlaying,
+  isScrubbing,
   currentFrame,
   bitmap,
   isDecodingFrame,
@@ -61,6 +64,7 @@ export function VideoStage({
   onManualDragCenter,
   onPlaybackTime,
   onPlaybackEnded,
+  onJumpToEnd,
 }: VideoStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -68,7 +72,7 @@ export function VideoStage({
   const [zoom, setZoom] = useState<ZoomMode>('fit');
   const [drag, setDrag] = useState<DragState | null>(null);
 
-  const useHardwareVideo = Boolean(isPlaying && videoUrl);
+  const useHardwareVideo = Boolean((isPlaying || isScrubbing) && videoUrl);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -138,6 +142,26 @@ export function VideoStage({
     // Intentionally re-run only when play state or clip URL toggles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, videoUrl]);
+
+  // Smooth hardware-decoded <video> seek while dragging timeline or curve playhead.
+  useEffect(() => {
+    if (!isScrubbing || isPlaying || !videoUrl) {
+      return;
+    }
+    const video = videoRef.current;
+    if (!video || video.readyState < 1) {
+      return;
+    }
+    if (Math.abs(video.currentTime - currentFrame.timestamp) <= 0.004) {
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      if (video.readyState >= 1) {
+        video.currentTime = currentFrame.timestamp;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [currentFrame.timestamp, isPlaying, isScrubbing, videoUrl]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -333,29 +357,38 @@ export function VideoStage({
       : `Frame ${currentFrame.index + 1} of ${metadata.frameCount} at ${formatTimestampMs(currentFrame.timestamp)}`;
 
   const guide = isDrawingBox
-    ? { step: 'Step 1', text: 'Click and drag a box tightly around the moving item.' }
+    ? { step: 'Step 1', text: 'Click and drag a tight box around the moving item.' }
     : allTrackPoints.length > 0
       ? {
-          step: 'Done',
+          step: 'Measured',
           text: 'Click the curve below to inspect any frame, or drag the box if a frame slipped.',
         }
       : refBox
         ? {
             step: 'Step 2',
-            text: 'Box selected! Click “Track position” on the right to measure its motion.',
+            text: 'Box saved. Click “Track position” on the right to measure every frame.',
           }
         : {
             step: 'Step 1',
-            text: 'Jump to a clear resting frame (usually the end), then click “Draw box”.',
+            text: 'Go to a sharp resting frame (usually the end), then click “Draw box”.',
           };
 
   return (
     <section className="stage-shell" aria-label="Video frame viewer">
       <div className="stage-guide-bar">
-        <span>
+        <span className="stage-guide-text">
           <span className="stage-guide-step">{guide.step}</span>
           {guide.text}
         </span>
+        {!refBox && !isDrawingBox && currentFrame.index < metadata.frameCount - 1 ? (
+          <button
+            type="button"
+            className="ghost-button button-compact"
+            onClick={onJumpToEnd}
+          >
+            Jump to last frame
+          </button>
+        ) : null}
       </div>
       <div className="stage-mat" data-zoom={zoom}>
         <div className="stage-frame">
@@ -500,8 +533,8 @@ export function VideoStage({
       <div className="stage-footer">
         <span className="mono-meta">
           {metadata.displayWidth} × {metadata.displayHeight} px
-          {metadata.rotation !== 0 ? ` · rotated ${metadata.rotation}°` : ''}
-          {isDrawingBox ? ' · Drag a box on the frame' : ''}
+          {metadata.rotation !== 0 ? `, rotated ${metadata.rotation}°` : ''}
+          {isDrawingBox ? ' — drag a box on the frame' : ''}
         </span>
 
         <div className="stage-footer-right">

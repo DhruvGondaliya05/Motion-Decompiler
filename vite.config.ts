@@ -30,6 +30,14 @@ function injectProductionCsp(): Plugin {
 
 export default defineConfig({
   base: '/Motion-Decompiler/',
+  build: {
+    // Keep self-hosted fonts as external .woff2 files so strict `font-src 'self'`
+    // never blocks Vite's default 4 kB base64 data-URI inlining.
+    assetsInlineLimit(filePath) {
+      if (/\.(woff2?|ttf|otf)$/i.test(filePath)) return false;
+      return undefined;
+    },
+  },
   worker: {
     format: 'es',
   },

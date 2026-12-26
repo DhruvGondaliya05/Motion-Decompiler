@@ -143,16 +143,15 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
     <main className="lab-main">
       <section className="lab-header" aria-labelledby="lab-title">
         <div>
-          <p className="eyebrow">Built-in practice clips</p>
           <h1 id="lab-title" className="lab-title">
             Test Lab
           </h1>
           <p className="lab-subtitle">
-            Pick any animation below to generate a real video right in your browser, then open it
-            to check how closely Motion Decompiler recovers the exact curve.
+            Generate MP4 or WebM videos with known exact motion right in your browser, then open
+            them to check how closely Motion Decompiler recovers every value.
           </p>
         </div>
-        <p className="lab-scope-note">16 clips with known exact answers</p>
+        <span className="timing-badge">16 known-answer clips</span>
       </section>
 
       <div className="lab-grid">
@@ -220,7 +219,7 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
             <figure className="lab-curve-card">
               <div className="lab-curve-header">
                 <span className="lab-curve-title">True progress curve</span>
-                <span className="mono-meta">0 → 1</span>
+                <span className="mono-meta">0 to 1</span>
               </div>
               <CurvePreviewSvg
                 curve={selectedCase.curve}
@@ -229,7 +228,7 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
               />
               <figcaption className="lab-curve-caption">
                 {formatCurveSummary(selectedCase.curve)}
-                {springZeta !== null ? ` · ζ = ${springZeta.toFixed(2)}` : ''}
+                {springZeta !== null ? `, ζ = ${springZeta.toFixed(2)}` : ''}
               </figcaption>
             </figure>
           </div>
@@ -281,10 +280,10 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
               </div>
             ) : currentLastMatchesSelected && lastGenerated ? (
               <p className="lab-encoded-meta">
-                Last encoded: <strong>{lastGenerated.manifest.encoded.fileName}</strong> ·{' '}
+                Last encoded: <strong>{lastGenerated.manifest.encoded.fileName}</strong>,{' '}
                 {lastGenerated.manifest.encoded.containerFormat} (
-                {lastGenerated.manifest.encoded.codec.toUpperCase()}) ·{' '}
-                {formatBytes(lastGenerated.manifest.encoded.fileSizeBytes)} ·{' '}
+                {lastGenerated.manifest.encoded.codec.toUpperCase()}),{' '}
+                {formatBytes(lastGenerated.manifest.encoded.fileSizeBytes)},{' '}
                 {lastGenerated.manifest.frames.length} frames
               </p>
             ) : (
@@ -324,19 +323,19 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
               </dd>
             </div>
             <div className="truth-cell">
-              <dt>Element & background</dt>
+              <dt>Element and background</dt>
               <dd>
-                {selectedCase.elementWidth} × {selectedCase.elementHeight} px ·{' '}
+                {selectedCase.elementWidth} × {selectedCase.elementHeight} px,{' '}
                 {selectedCase.background}
               </dd>
             </div>
             <div className="truth-cell">
-              <dt>Timing & bitrate target</dt>
+              <dt>Timing and bitrate</dt>
               <dd className="mono-num">
                 {selectedCase.timingMode === 'uneven'
                   ? `Uneven (~${selectedCase.targetFps} fps)`
-                  : `${selectedCase.targetFps} fps steady`}{' '}
-                · {Math.round(selectedCase.bitrate / 1000)} kbps {selectedCase.bitrateMode}
+                  : `${selectedCase.targetFps} fps steady`}
+                , {Math.round(selectedCase.bitrate / 1000)} kbps {selectedCase.bitrateMode}
               </dd>
             </div>
           </dl>
