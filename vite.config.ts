@@ -1,21 +1,10 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { buildCspHeader } from './src/security.ts';
 
-// Strict Content-Security-Policy for the deployed site so the browser itself
-// blocks network requests to other origins. Injected only during `vite build`
-// because Vite's local dev server needs inline scripts and WebSocket reloads.
-const PRODUCTION_CSP = [
-  "default-src 'self'",
-  "connect-src 'self'",
-  "img-src 'self' blob: data:",
-  "media-src 'self' blob:",
-  "worker-src 'self' blob:",
-  "style-src 'self'",
-  "script-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'none'",
-].join('; ');
+// Injected only during `vite build` because Vite's local dev server relies
+// on inline scripts and WebSocket reloads.
+const PRODUCTION_CSP = buildCspHeader();
 
 function injectProductionCsp(): Plugin {
   return {
