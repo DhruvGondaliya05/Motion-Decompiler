@@ -1,13 +1,19 @@
 import type { GroundTruthManifest } from '../lab/types';
-import { POSITION_TARGET_PX, computePositionErrorSummary } from '../tracking/errorMetrics';
-import type { BoxRect, ManualAnchor, TrackingResult } from '../tracking/types';
+import {
+  POSITION_TARGET_PX,
+  computePositionErrorSummary,
+  computeScaleOpacityErrorSummary,
+} from '../tracking/errorMetrics';
+import type { BoxRect, ManualAnchor, TrackedPoint, TrackingResult } from '../tracking/types';
 import type { LoadProgress } from '../video/workerClient';
 
 interface TrackingPanelProps {
   readonly currentFrameIndex: number;
+  readonly activeTrackPoint: TrackedPoint | null;
   readonly refFrameIndex: number | null;
   readonly refBox: BoxRect | null;
   readonly emptyFrameIndex: number | null;
+  readonly trackScale: boolean;
   readonly isDrawingBox: boolean;
   readonly isTracking: boolean;
   readonly trackingProgress: LoadProgress | null;
@@ -19,6 +25,7 @@ interface TrackingPanelProps {
   readonly onToggleDrawBox: () => void;
   readonly onClearSelection: () => void;
   readonly onToggleEmptyFrame: () => void;
+  readonly onToggleTrackScale: () => void;
   readonly onTrackPosition: () => void;
   readonly onCancelTracking: () => void;
   readonly onRetrackFromCurrent: () => void;
@@ -28,9 +35,11 @@ interface TrackingPanelProps {
 
 export function TrackingPanel({
   currentFrameIndex,
+  activeTrackPoint,
   refFrameIndex,
   refBox,
   emptyFrameIndex,
+  trackScale,
   isDrawingBox,
   isTracking,
   trackingProgress,
@@ -42,6 +51,7 @@ export function TrackingPanel({
   onToggleDrawBox,
   onClearSelection,
   onToggleEmptyFrame,
+  onToggleTrackScale,
   onTrackPosition,
   onCancelTracking,
   onRetrackFromCurrent,
@@ -53,16 +63,20 @@ export function TrackingPanel({
     trackingResult && groundTruth
       ? computePositionErrorSummary(trackingResult.points, groundTruth)
       : null;
+  const scaleOpacityErrors =
+    trackingResult && groundTruth
+      ? computeScaleOpacityErrorSummary(trackingResult.points, groundTruth)
+      : null;
 
-  const hasScaleOrOpacityChange =
-    groundTruth !== null &&
-    (groundTruth.from.scale !== groundTruth.to.scale ||
-      groundTruth.from.opacity !== groundTruth.to.opacity);
+  const hasOpacityTruth =
+    groundTruth !== null && groundTruth.from.opacity !== groundTruth.to.opacity;
+  const hasScaleTruth =
+    groundTruth !== null && groundTruth.from.scale !== groundTruth.to.scale;
 
   return (
-    <section className="tracking-panel" aria-label="Position tracking">
+    <section className="tracking-panel" aria-label="Position, scale, and opacity tracking">
       <div className="tracking-header">
-        <h2 className="inspector-title">Track position</h2>
+        <h2 className="inspector-title">Track element</h2>
         {trackingResult ? (
           <span
             className="timing-badge"
@@ -116,6 +130,20 @@ export function TrackingPanel({
         ) : null}
       </div>
 
+      <label className="checkbox-row">
+        <input
+          type="checkbox"
+          checked={trackScale}
+          disabled={isTracking}
+          onChange={onToggleTrackScale}
+        />
+        <span>Track scale (0.2×–3×)</span>
+      </label>
+      <p className="tracking-subnote">
+        Version 1 measures uniform scale about the element’s centre. Opacity needs an empty frame;
+        otherwise it shows “not measured”.
+      </p>
+
       {refBox && refFrameIndex !== null ? (
         <dl className="tracking-meta">
           <div className="tracking-meta-row">
@@ -148,7 +176,7 @@ export function TrackingPanel({
                   Frame {emptyFrameIndex + 1}
                 </button>
               ) : (
-                'none (optional)'
+                'none (opacity not measured)'
               )}
             </dd>
           </div>
@@ -188,6 +216,22 @@ export function TrackingPanel({
         <div className="tracking-summary">
           <dl className="tracking-meta">
             <div className="tracking-meta-row">
+              <dt>Current scale</dt>
+              <dd className="mono-num" data-testid="current-scale-value">
+                {trackingResult.trackScale && activeTrackPoint
+                  ? `${activeTrackPoint.scale.toFixed(2)}×`
+                  : '1.00× (scale off)'}
+              </dd>
+            </div>
+            <div className="tracking-meta-row">
+              <dt>Current opacity</dt>
+              <dd className="mono-num" data-testid="current-opacity-value">
+                {activeTrackPoint && activeTrackPoint.opacity !== null
+                  ? `${Math.round(activeTrackPoint.opacity * 100)}%`
+                  : 'not measured'}
+              </dd>
+            </div>
+            <div className="tracking-meta-row">
               <dt>Confidence (min / med)</dt>
               <dd className="mono-num">
                 {Math.round(trackingResult.minConfidence * 100)}% /{' '}
@@ -195,8 +239,8 @@ export function TrackingPanel({
               </dd>
             </div>
             <div className="tracking-meta-row">
-              <dt>Full-frame searches</dt>
-              <dd className="mono-num">{trackingResult.fullFrameFallbackCount}</dd>
+              <dt>Low-opacity held</dt>
+              <dd className="mono-num">{trackingResult.lowOpacityFrameIndices.length} frames</dd>
             </div>
             <div className="tracking-meta-row">
               <dt>Track time</dt>
@@ -276,10 +320,42 @@ export function TrackingPanel({
                     {errorSummary.worstErrorPx.toFixed(2)} px (F{errorSummary.worstFrameIndex + 1})
                   </dd>
                 </div>
+                {hasScaleTruth && scaleOpacityErrors ? (
+                  <>
+                    <div>
+                      <dt>Scale avg err</dt>
+                      <dd className="mono-num" data-testid="avg-scale-err">
+                        {scaleOpacityErrors.avgScaleError.toFixed(3)}×
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Scale worst err</dt>
+                      <dd className="mono-num" data-testid="worst-scale-err">
+                        {scaleOpacityErrors.worstScaleError.toFixed(3)}×
+                      </dd>
+                    </div>
+                  </>
+                ) : null}
+                {hasOpacityTruth && scaleOpacityErrors && scaleOpacityErrors.matchedOpacityFrames > 0 ? (
+                  <>
+                    <div>
+                      <dt>Opacity avg err</dt>
+                      <dd className="mono-num" data-testid="avg-opacity-err">
+                        {(scaleOpacityErrors.avgOpacityError * 100).toFixed(1)}%
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Opacity worst err</dt>
+                      <dd className="mono-num" data-testid="worst-opacity-err">
+                        {(scaleOpacityErrors.worstOpacityError * 100).toFixed(1)}%
+                      </dd>
+                    </div>
+                  </>
+                ) : null}
               </dl>
-              {hasScaleOrOpacityChange ? (
+              {errorSummary.lowOpacityFrames > 0 ? (
                 <p className="accuracy-note">
-                  This clip changes scale or opacity, which is tracked in Milestone 5.
+                  {errorSummary.lowOpacityFrames} near-invisible frame(s) held position/scale honestly while measuring opacity.
                 </p>
               ) : null}
             </div>

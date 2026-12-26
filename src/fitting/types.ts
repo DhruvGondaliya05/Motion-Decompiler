@@ -1,6 +1,6 @@
 import type { CurveSpec } from '../lab/types';
 
-export type AxisName = 'x' | 'y';
+export type AxisName = 'x' | 'y' | 'scale' | 'opacity';
 
 export interface SignalPoint {
   readonly frameIndex: number;
@@ -112,6 +112,8 @@ export interface MotionFitResult {
   readonly primary: AxisFitResult | null;
   readonly xAxis: AxisFitResult | null;
   readonly yAxis: AxisFitResult | null;
+  readonly scaleAxis: AxisFitResult | null;
+  readonly opacityAxis: AxisFitResult | null;
   readonly combinedCurveDiffPct: number | null;
   readonly notes: readonly string[];
 }
@@ -143,6 +145,10 @@ export interface PreviewAnimationSpec {
   readonly label: string;
   readonly distanceXCssPx: number;
   readonly distanceYCssPx: number;
+  readonly scaleFrom: number;
+  readonly scaleTo: number;
+  readonly opacityFrom: number;
+  readonly opacityTo: number;
   readonly durationMs: number;
   readonly easing: string;
 }

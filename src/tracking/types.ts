@@ -9,6 +9,7 @@ export type TrackFrameStatus =
   | 'reference'
   | 'tracked'
   | 'low-confidence'
+  | 'low-opacity'
   | 'manual'
   | 'partial-edge';
 
@@ -19,6 +20,10 @@ export interface TrackedPoint {
   readonly x: number;
   /** Element box centre Y in full-resolution display pixels. */
   readonly y: number;
+  /** Uniform scale relative to reference frame (1.0 when scale tracking is off). */
+  readonly scale: number;
+  /** Measured opacity in [0, 1] relative to reference frame, or null ("not measured"). */
+  readonly opacity: number | null;
   /** RGB ZNCC similarity score in [-1, 1] (1.0 for reference and manual anchors). */
   readonly confidence: number;
   readonly status: TrackFrameStatus;
@@ -45,12 +50,17 @@ export interface TrackingConfig {
   readonly fullSearchThreshold: number;
   /** Below this ZNCC score, flag frame red as low confidence. */
   readonly lowConfidenceThreshold: number;
+  /** Below this opacity (when background exists), hold last reliable pose. */
+  readonly lowOpacityThreshold: number;
   /** Per-pixel max RGB difference threshold for optional empty-frame background mask. */
   readonly maskColorThreshold: number;
   /** Minimum visible fraction of template pixels required when near frame edges. */
   readonly minVisibleFraction: number;
   /** Minimum RGB standard deviation required to accept a reference box as textured. */
   readonly minPatchStdDev: number;
+  /** Allowed uniform scale range relative to reference frame. */
+  readonly minScale: number;
+  readonly maxScale: number;
 }
 
 export const DEFAULT_TRACKING_CONFIG: TrackingConfig = {
@@ -59,20 +69,25 @@ export const DEFAULT_TRACKING_CONFIG: TrackingConfig = {
   maxPyramidLevel: 2,
   fullSearchThreshold: 0.72,
   lowConfidenceThreshold: 0.65,
+  lowOpacityThreshold: 0.08,
   maskColorThreshold: 18,
   minVisibleFraction: 0.5,
   minPatchStdDev: 6,
+  minScale: 0.2,
+  maxScale: 3.0,
 };
 
 export interface TrackingResult {
   readonly refFrameIndex: number;
   readonly refBox: BoxRect;
   readonly emptyFrameIndex: number | null;
+  readonly trackScale: boolean;
   readonly maskKeptFraction: number | null;
   readonly points: readonly TrackedPoint[];
   readonly minConfidence: number;
   readonly medianConfidence: number;
   readonly lowConfidenceFrameIndices: readonly number[];
+  readonly lowOpacityFrameIndices: readonly number[];
   readonly fullFrameFallbackCount: number;
   readonly elapsedMs: number;
 }
@@ -80,16 +95,28 @@ export interface TrackingResult {
 export interface PositionErrorSummary {
   readonly matchedFrames: number;
   readonly lowConfidenceFrames: number;
+  readonly lowOpacityFrames: number;
   readonly avgErrorPx: number;
   readonly worstErrorPx: number;
   readonly worstFrameIndex: number;
   readonly passedTarget: boolean;
 }
 
+export interface ScaleOpacityErrorSummary {
+  readonly matchedScaleFrames: number;
+  readonly avgScaleError: number;
+  readonly worstScaleError: number;
+  readonly matchedOpacityFrames: number;
+  readonly avgOpacityError: number;
+  readonly worstOpacityError: number;
+  readonly lowOpacityHeldFrames: number;
+}
+
 export interface TrackPositionRequestParams {
   readonly refFrameIndex: number;
   readonly refBox: BoxRect;
   readonly emptyFrameIndex: number | null;
+  readonly trackScale: boolean;
   readonly anchors: readonly ManualAnchor[];
   readonly startFromFrameIndex?: number;
   readonly direction?: 'both' | 'forward' | 'backward';

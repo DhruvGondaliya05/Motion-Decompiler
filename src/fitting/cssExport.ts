@@ -73,11 +73,20 @@ export function buildCssExport(
         label: 'No motion',
         distanceXCssPx: 0,
         distanceYCssPx: 0,
+        scaleFrom: 1,
+        scaleTo: 1,
+        opacityFrom: 1,
+        opacityTo: 1,
         durationMs: 300,
         easing: 'linear',
       },
     };
   }
+
+  const scaleFrom = motion.scaleAxis ? motion.scaleAxis.prepared.startValue : 1;
+  const scaleTo = motion.scaleAxis ? motion.scaleAxis.prepared.endValue : 1;
+  const opacityFrom = motion.opacityAxis ? Math.max(0, Math.min(1, motion.opacityAxis.prepared.startValue)) : 1;
+  const opacityTo = motion.opacityAxis ? Math.max(0, Math.min(1, motion.opacityAxis.prepared.endValue)) : 1;
 
   if (motion.mode === 'separate-xy' && motion.xAxis && motion.yAxis) {
     const dx = motion.xAxis.prepared.distancePx / scale;
@@ -111,6 +120,10 @@ export function buildCssExport(
         label: 'Separate X/Y (preview shows X axis)',
         distanceXCssPx: dx,
         distanceYCssPx: 0,
+        scaleFrom,
+        scaleTo,
+        opacityFrom,
+        opacityTo,
         durationMs: Math.round(tx.durationSec * 1000),
         easing: tx.easing,
       },
@@ -121,6 +134,21 @@ export function buildCssExport(
   const dy = (motion.yAxis?.prepared.distancePx ?? 0) / scale;
   const timing = resolveCssTiming(motion.primary, selectedChoice, slowMo);
 
+  const fromLines: string[] = [];
+  const toLines: string[] = [];
+  if (motion.xAxis || motion.yAxis) {
+    fromLines.push(`    translate: 0px 0px;`);
+    toLines.push(`    translate: ${round(dx, 1)}px ${round(dy, 1)}px;`);
+  }
+  if (motion.scaleAxis) {
+    fromLines.push(`    scale: ${round(scaleFrom, 3)};`);
+    toLines.push(`    scale: ${round(scaleTo, 3)};`);
+  }
+  if (motion.opacityAxis) {
+    fromLines.push(`    opacity: ${round(opacityFrom, 3)};`);
+    toLines.push(`    opacity: ${round(opacityTo, 3)};`);
+  }
+
   const code = [
     timing.comment,
     `/* Recording scale: ${scale}x · Slow-motion factor: ${slowMo}x */`,
@@ -130,10 +158,10 @@ export function buildCssExport(
     ``,
     `@keyframes decompiled-move {`,
     `  from {`,
-    `    translate: 0px 0px;`,
+    ...fromLines,
     `  }`,
     `  to {`,
-    `    translate: ${round(dx, 1)}px ${round(dy, 1)}px;`,
+    ...toLines,
     `  }`,
     `}`,
   ].join('\n');
@@ -141,9 +169,18 @@ export function buildCssExport(
   return {
     code,
     preview: {
-      label: selectedChoice === 'bezier' ? 'cubic-bezier' : selectedChoice === 'spring' ? 'spring (CSS linear())' : 'CSS linear()',
+      label:
+        selectedChoice === 'bezier'
+          ? 'cubic-bezier'
+          : selectedChoice === 'spring'
+            ? 'spring (CSS linear())'
+            : 'CSS linear()',
       distanceXCssPx: dx,
       distanceYCssPx: dy,
+      scaleFrom,
+      scaleTo,
+      opacityFrom,
+      opacityTo,
       durationMs: Math.max(50, Math.round(timing.durationSec * 1000)),
       easing: timing.easing,
     },

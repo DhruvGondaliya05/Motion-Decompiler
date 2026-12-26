@@ -61,8 +61,16 @@ export function ExportPanel({
     try {
       animationRef.current = el.animate(
         [
-          { translate: '0px 0px' },
-          { translate: `${travelX}px ${travelY}px` },
+          {
+            translate: '0px 0px',
+            scale: String(p.scaleFrom),
+            opacity: p.opacityFrom,
+          },
+          {
+            translate: `${travelX}px ${travelY}px`,
+            scale: String(p.scaleTo),
+            opacity: p.opacityTo,
+          },
         ],
         {
           duration: Math.max(80, p.durationMs),

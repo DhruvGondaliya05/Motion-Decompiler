@@ -760,6 +760,12 @@ input {
   stroke-width: 2.5;
 }
 
+.track-box-opacity {
+  fill: rgba(163, 71, 18, 0.08);
+  stroke: var(--fitted);
+  stroke-dasharray: 3 3;
+}
+
 .track-box-partial {
   fill: rgba(163, 71, 18, 0.14);
   stroke: var(--fitted);
@@ -907,6 +913,18 @@ input {
   font-size: 0.78125rem;
   color: var(--text-muted);
   line-height: 1.4;
+}
+
+.tracking-subnote {
+  margin: -4px 0 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.conf-opacity {
+  fill: var(--fitted);
+  opacity: 0.75;
 }
 
 .tracking-actions {

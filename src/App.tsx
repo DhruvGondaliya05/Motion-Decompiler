@@ -9,7 +9,7 @@ import { Timeline } from './components/Timeline';
 import { TrackingPanel } from './components/TrackingPanel';
 import { VideoStage } from './components/VideoStage';
 import { evaluateAxisFit, fitTrackedMotion } from './fitting/fit';
-import type { CssExportSettings, FitChoice } from './fitting/types';
+import type { AxisName, CssExportSettings, FitChoice } from './fitting/types';
 import { SAMPLE_CASE_ID, getTestCaseById } from './lab/cases';
 import type { GeneratedTestClip, GroundTruthManifest } from './lab/types';
 import { summarizeTrackingResult } from './tracking/errorMetrics';
@@ -79,6 +79,7 @@ export function App() {
   const [refFrameIndex, setRefFrameIndex] = useState<number | null>(null);
   const [refBox, setRefBox] = useState<BoxRect | null>(null);
   const [emptyFrameIndex, setEmptyFrameIndex] = useState<number | null>(null);
+  const [trackScale, setTrackScale] = useState(false);
   const [manualAnchors, setManualAnchors] = useState<ManualAnchor[]>([]);
   const [trackingResult, setTrackingResult] = useState<TrackingResult | null>(null);
   const [isTracking, setIsTracking] = useState(false);
@@ -87,7 +88,7 @@ export function App() {
   const [showTrail, setShowTrail] = useState(true);
 
   // Milestone 4: curve fitting & CSS export state
-  const [selectedAxisName, setSelectedAxisName] = useState<'x' | 'y'>('x');
+  const [selectedAxisName, setSelectedAxisName] = useState<AxisName>('x');
   const [selectedChoiceOverride, setSelectedChoiceOverride] = useState<FitChoice | null>(null);
   const [showGhostOverlay, setShowGhostOverlay] = useState(true);
   const [exportSettings, setExportSettings] = useState<CssExportSettings>({
@@ -117,6 +118,12 @@ export function App() {
   const activeAxisFit = useMemo(() => {
     if (!motionFit || motionFit.mode === 'none') {
       return null;
+    }
+    if (selectedAxisName === 'scale' && motionFit.scaleAxis) {
+      return motionFit.scaleAxis;
+    }
+    if (selectedAxisName === 'opacity' && motionFit.opacityAxis) {
+      return motionFit.opacityAxis;
     }
     if (selectedAxisName === 'y' && motionFit.yAxis) {
       return motionFit.yAxis;
@@ -438,6 +445,7 @@ export function App() {
           refFrameIndex: prev.refFrameIndex,
           refBox: prev.refBox,
           emptyFrameIndex: prev.emptyFrameIndex,
+          trackScale: prev.trackScale,
           maskKeptFraction: prev.maskKeptFraction,
           points: updatedPoints,
           elapsedMs: prev.elapsedMs,
@@ -479,6 +487,7 @@ export function App() {
             refFrameIndex,
             refBox,
             emptyFrameIndex,
+            trackScale,
             anchors: manualAnchors,
             ...(isPartialRetrack && startFrom !== undefined
               ? {
@@ -502,7 +511,7 @@ export function App() {
         setTrackingProgress(null);
       }
     },
-    [clip, emptyFrameIndex, manualAnchors, refBox, refFrameIndex, trackingResult],
+    [clip, emptyFrameIndex, manualAnchors, refBox, refFrameIndex, trackScale, trackingResult],
   );
 
   useEffect(() => {
@@ -556,7 +565,7 @@ export function App() {
 
   const currentFrame = clip?.frames[currentIndex];
 
-  const ghostCenter = useMemo(() => {
+  const ghostState = useMemo(() => {
     if (!showGhostOverlay || !motionFit || !activeAxisFit || !currentFrame || !activeTrackPoint) {
       return null;
     }
@@ -579,7 +588,35 @@ export function App() {
         ) *
           motionFit.yAxis.prepared.distancePx
       : activeTrackPoint.y;
-    return { x, y };
+    const scale = motionFit.scaleAxis
+      ? motionFit.scaleAxis.prepared.startValue +
+        evaluateAxisFit(
+          motionFit.scaleAxis,
+          motionFit.scaleAxis === activeAxisFit
+            ? selectedChoice
+            : motionFit.scaleAxis.recommendation,
+          ts,
+        ) *
+          motionFit.scaleAxis.prepared.distancePx
+      : activeTrackPoint.scale;
+    const opacity = motionFit.opacityAxis
+      ? Math.max(
+          0,
+          Math.min(
+            1,
+            motionFit.opacityAxis.prepared.startValue +
+              evaluateAxisFit(
+                motionFit.opacityAxis,
+                motionFit.opacityAxis === activeAxisFit
+                  ? selectedChoice
+                  : motionFit.opacityAxis.recommendation,
+                ts,
+              ) *
+                motionFit.opacityAxis.prepared.distancePx,
+          ),
+        )
+      : activeTrackPoint.opacity ?? 1;
+    return { x, y, scale, opacity };
   }, [activeAxisFit, activeTrackPoint, currentFrame, motionFit, selectedChoice, showGhostOverlay]);
 
   const resolvedTheme = resolveTheme(preference, systemPrefersDark);
@@ -677,7 +714,7 @@ export function App() {
                 refBox={refBox}
                 activeTrackPoint={activeTrackPoint}
                 allTrackPoints={trackingResult?.points ?? []}
-                ghostCenter={ghostCenter}
+                ghostState={ghostState}
                 showTrail={showTrail}
                 onCommitBox={handleCommitBox}
                 onManualDragCenter={handleManualDragCenter}
@@ -718,9 +755,11 @@ export function App() {
             <div className="sidebar-stack">
               <TrackingPanel
                 currentFrameIndex={currentIndex}
+                activeTrackPoint={activeTrackPoint}
                 refFrameIndex={refFrameIndex}
                 refBox={refBox}
                 emptyFrameIndex={emptyFrameIndex}
+                trackScale={trackScale}
                 isDrawingBox={isDrawingBox}
                 isTracking={isTracking}
                 trackingProgress={trackingProgress}
@@ -737,6 +776,7 @@ export function App() {
                 onToggleEmptyFrame={() =>
                   setEmptyFrameIndex((prev) => (prev === currentIndex ? null : currentIndex))
                 }
+                onToggleTrackScale={() => setTrackScale((enabled) => !enabled)}
                 onTrackPosition={() => void runTracking()}
                 onCancelTracking={() => {
                   clientRef.current?.cancelTracking();

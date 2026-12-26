@@ -17,7 +17,12 @@ interface VideoStageProps {
   readonly refBox: BoxRect | null;
   readonly activeTrackPoint: TrackedPoint | null;
   readonly allTrackPoints: readonly TrackedPoint[];
-  readonly ghostCenter: { readonly x: number; readonly y: number } | null;
+  readonly ghostState: {
+    readonly x: number;
+    readonly y: number;
+    readonly scale: number;
+    readonly opacity: number;
+  } | null;
   readonly showTrail: boolean;
   readonly onCommitBox: (rect: BoxRect, frameIndex: number) => void;
   readonly onManualDragCenter: (frameIndex: number, centerX: number, centerY: number) => void;
@@ -44,7 +49,7 @@ export function VideoStage({
   refBox,
   activeTrackPoint,
   allTrackPoints,
-  ghostCenter,
+  ghostState,
   showTrail,
   onCommitBox,
   onManualDragCenter,
@@ -97,21 +102,26 @@ export function VideoStage({
       };
     }
     if (drag?.kind === 'move' && refBox) {
+      const s = activeTrackPoint?.scale ?? 1;
+      const bw = refBox.width * s;
+      const bh = refBox.height * s;
       const cx = drag.currentX - drag.offsetX;
       const cy = drag.currentY - drag.offsetY;
       return {
-        x: cx - refBox.width / 2,
-        y: cy - refBox.height / 2,
-        width: refBox.width,
-        height: refBox.height,
+        x: cx - bw / 2,
+        y: cy - bh / 2,
+        width: bw,
+        height: bh,
       };
     }
     if (activeTrackPoint && refBox) {
+      const bw = refBox.width * activeTrackPoint.scale;
+      const bh = refBox.height * activeTrackPoint.scale;
       return {
-        x: activeTrackPoint.x - refBox.width / 2,
-        y: activeTrackPoint.y - refBox.height / 2,
-        width: refBox.width,
-        height: refBox.height,
+        x: activeTrackPoint.x - bw / 2,
+        y: activeTrackPoint.y - bh / 2,
+        width: bw,
+        height: bh,
       };
     }
     if (refBox && refFrameIndex === currentFrame.index) {
@@ -214,6 +224,7 @@ export function VideoStage({
     }
     if (activeTrackPoint?.status === 'reference') return 'track-box track-box-reference';
     if (activeTrackPoint?.status === 'manual') return 'track-box track-box-manual';
+    if (activeTrackPoint?.status === 'low-opacity') return 'track-box track-box-opacity';
     if (activeTrackPoint?.status === 'low-confidence') return 'track-box track-box-low';
     if (activeTrackPoint?.status === 'partial-edge') return 'track-box track-box-partial';
     return 'track-box';
@@ -294,16 +305,23 @@ export function VideoStage({
               </g>
             ) : null}
 
-            {ghostCenter && refBox ? (
+            {ghostState && refBox ? (
               <g aria-hidden="true">
                 <rect
-                  x={ghostCenter.x - refBox.width / 2}
-                  y={ghostCenter.y - refBox.height / 2}
-                  width={refBox.width}
-                  height={refBox.height}
+                  x={ghostState.x - (refBox.width * ghostState.scale) / 2}
+                  y={ghostState.y - (refBox.height * ghostState.scale) / 2}
+                  width={refBox.width * ghostState.scale}
+                  height={refBox.height * ghostState.scale}
+                  opacity={Math.max(0.2, ghostState.opacity)}
                   className="ghost-box"
                 />
-                <circle cx={ghostCenter.x} cy={ghostCenter.y} r="3.5" className="ghost-center-dot" />
+                <circle
+                  cx={ghostState.x}
+                  cy={ghostState.y}
+                  r="3.5"
+                  opacity={Math.max(0.3, ghostState.opacity)}
+                  className="ghost-center-dot"
+                />
               </g>
             ) : null}
 
@@ -335,7 +353,9 @@ export function VideoStage({
                     ? `${Math.round(displayedBox.width)} × ${Math.round(displayedBox.height)} px`
                     : activeTrackPoint?.status === 'manual'
                       ? 'Manual'
-                      : activeTrackPoint?.status === 'low-confidence'
+                      : activeTrackPoint?.status === 'low-opacity'
+                      ? `Held ${activeTrackPoint.opacity !== null ? `${Math.round(activeTrackPoint.opacity * 100)}%` : ''}`
+                    : activeTrackPoint?.status === 'low-confidence'
                         ? `Low ${Math.round(activeTrackPoint.confidence * 100)}%`
                         : activeTrackPoint?.status === 'reference' ||
                             (!activeTrackPoint && refFrameIndex === currentFrame.index)

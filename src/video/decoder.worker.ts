@@ -23,6 +23,7 @@ import {
   type TrackPositionRequestParams,
   type TrackedPoint,
 } from '../tracking/types';
+import { measureOpacityAt, trackPositionAndScale } from '../tracking/scaleOpacity';
 import {
   classifyTrackStatus,
   findAnchorMap,
@@ -483,6 +484,7 @@ async function handleTrackPosition(
   }
 
   const refBox = clampBoxToFrame(params.refBox, refRgb.width, refRgb.height);
+  let emptyRgb: RgbFrame | null = null;
   let mask: Uint8Array | null = null;
   let maskKeptFraction: number | null = null;
 
@@ -497,15 +499,16 @@ async function handleTrackPosition(
       return;
     }
 
-    let emptyRgb: RgbFrame;
+    let decodedEmpty: RgbFrame;
     try {
-      emptyRgb = extractRgbFrameFromSample(emptySample, workCanvas, workCtx);
+      decodedEmpty = extractRgbFrameFromSample(emptySample, workCanvas, workCtx);
     } finally {
       emptySample.close();
     }
 
-    if (emptyRgb.width === refRgb.width && emptyRgb.height === refRgb.height) {
-      const maskResult = buildBackgroundMask(refRgb, emptyRgb, refBox, config.maskColorThreshold);
+    if (decodedEmpty.width === refRgb.width && decodedEmpty.height === refRgb.height) {
+      emptyRgb = decodedEmpty;
+      const maskResult = buildBackgroundMask(refRgb, decodedEmpty, refBox, config.maskColorThreshold);
       mask = maskResult.mask;
       maskKeptFraction = maskResult.keptFraction;
     }
@@ -544,6 +547,8 @@ async function handleTrackPosition(
     timestamp: frames[refFrameIndex]!.timestamp,
     x: refBox.x + refBox.width / 2,
     y: refBox.y + refBox.height / 2,
+    scale: 1,
+    opacity: emptyRgb ? 1 : null,
     confidence: 1,
     status: 'reference',
     usedFullFrameSearch: false,
@@ -557,6 +562,8 @@ async function handleTrackPosition(
         timestamp: frames[anchor.frameIndex]!.timestamp,
         x: anchor.x,
         y: anchor.y,
+        scale: results[anchor.frameIndex]?.scale ?? 1,
+        opacity: emptyRgb ? (results[anchor.frameIndex]?.opacity ?? 1) : null,
         confidence: 1,
         status: 'manual',
         usedFullFrameSearch: false,
@@ -627,11 +634,89 @@ async function handleTrackPosition(
     }
   };
 
+  const trackScale = params.trackScale;
+  const pyramidCache = new Map<number, ReturnType<typeof buildTemplatePyramid>>();
+
+  const measureFramePoint = (
+    rgb: RgbFrame,
+    frameIdx: number,
+    recentHistory: TrackedPoint[],
+    lastReliable: { x: number; y: number; scale: number },
+  ): { point: TrackedPoint; reliable: boolean } => {
+    const timestamp = frames[frameIdx]!.timestamp;
+    const pred = predictNextCenter(recentHistory, timestamp);
+    const match = trackScale
+      ? trackPositionAndScale(
+          rgb,
+          refRgb,
+          refBox,
+          mask,
+          pred.x,
+          pred.y,
+          lastReliable.scale,
+          config,
+          { emptyFrame: emptyRgb, pyramidCache },
+        )
+      : {
+          ...trackElementInFrame(rgb, templatePyramid, pred.x, pred.y, config),
+          scale: 1,
+        };
+
+    let x = match.centerX;
+    let y = match.centerY;
+    let scale = match.scale;
+    let opacity: number | null = null;
+    let status = classifyTrackStatus(
+      match.score,
+      match.visibleFraction,
+      config.lowConfidenceThreshold,
+    );
+
+    if (emptyRgb) {
+      opacity = measureOpacityAt(rgb, emptyRgb, refRgb, refBox, x, y, scale, mask);
+      const fadedOut =
+        (opacity !== null && opacity < config.lowOpacityThreshold) ||
+        (opacity !== null && opacity < 0.25 && match.score < config.lowConfidenceThreshold) ||
+        match.score < 0.45;
+      if (fadedOut) {
+        // Hold nearest reliable pose when the element is faint or vanished into background noise.
+        x = lastReliable.x;
+        y = lastReliable.y;
+        scale = lastReliable.scale;
+        opacity = measureOpacityAt(rgb, emptyRgb, refRgb, refBox, x, y, scale, mask);
+        status = 'low-opacity';
+      }
+    }
+
+    const point: TrackedPoint = {
+      frameIndex: frameIdx,
+      timestamp,
+      x,
+      y,
+      scale,
+      opacity,
+      confidence: match.score,
+      status,
+      usedFullFrameSearch: match.usedFullFrameSearch,
+      visibleFraction: match.visibleFraction,
+    };
+
+    return {
+      point,
+      reliable: status !== 'low-confidence' && status !== 'low-opacity',
+    };
+  };
+
   // Forward pass: sequential decode (low constant memory, 1 frame at a time).
   if (forwardRange) {
     const [fStart, fEnd] = forwardRange;
     const seed = results[startFrom];
     const recentHistory: TrackedPoint[] = seed ? [seed] : [];
+    let lastReliable = {
+      x: seed?.x ?? refBox.x + refBox.width / 2,
+      y: seed?.y ?? refBox.y + refBox.height / 2,
+      scale: seed?.scale ?? 1,
+    };
     const seen = new Set<number>();
 
     const startTs = Math.max(0, frames[fStart]!.timestamp - 1e-5);
@@ -653,8 +738,10 @@ async function handleTrackPosition(
         seen.add(frameIdx);
 
         if (anchorMap.has(frameIdx) && results[frameIdx]) {
+          const anchorPt = results[frameIdx]!;
           recentHistory.length = 0;
-          recentHistory.push(results[frameIdx]!);
+          recentHistory.push(anchorPt);
+          lastReliable = { x: anchorPt.x, y: anchorPt.y, scale: anchorPt.scale };
           processed += 1;
           reportProgress(frameIdx);
           continue;
@@ -669,26 +756,11 @@ async function handleTrackPosition(
         continue;
       }
 
-      const pred = predictNextCenter(recentHistory, frames[frameIdx]!.timestamp);
-      const match = trackElementInFrame(rgb, templatePyramid, pred.x, pred.y, config);
-      const status = classifyTrackStatus(
-        match.score,
-        match.visibleFraction,
-        config.lowConfidenceThreshold,
-      );
-      const point: TrackedPoint = {
-        frameIndex: frameIdx,
-        timestamp: frames[frameIdx]!.timestamp,
-        x: match.centerX,
-        y: match.centerY,
-        confidence: match.score,
-        status,
-        usedFullFrameSearch: match.usedFullFrameSearch,
-        visibleFraction: match.visibleFraction,
-      };
+      const { point, reliable } = measureFramePoint(rgb, frameIdx, recentHistory, lastReliable);
       results[frameIdx] = point;
 
-      if (status !== 'low-confidence') {
+      if (reliable) {
+        lastReliable = { x: point.x, y: point.y, scale: point.scale };
         recentHistory.push(point);
         if (recentHistory.length > 3) {
           recentHistory.shift();
@@ -708,6 +780,11 @@ async function handleTrackPosition(
 
     const seed = results[startFrom];
     const recentHistory: TrackedPoint[] = seed ? [seed] : [];
+    let lastReliable = {
+      x: seed?.x ?? refBox.x + refBox.width / 2,
+      y: seed?.y ?? refBox.y + refBox.height / 2,
+      scale: seed?.scale ?? 1,
+    };
 
     for (let chunkEnd = bStart; chunkEnd >= bStop; chunkEnd -= chunkSize) {
       const chunkStart = Math.max(bStop, chunkEnd - chunkSize + 1);
@@ -742,8 +819,10 @@ async function handleTrackPosition(
         }
 
         if (anchorMap.has(frameIdx) && results[frameIdx]) {
+          const anchorPt = results[frameIdx]!;
           recentHistory.length = 0;
-          recentHistory.push(results[frameIdx]!);
+          recentHistory.push(anchorPt);
+          lastReliable = { x: anchorPt.x, y: anchorPt.y, scale: anchorPt.scale };
           processed += 1;
           reportProgress(frameIdx);
           continue;
@@ -755,26 +834,11 @@ async function handleTrackPosition(
           continue;
         }
 
-        const pred = predictNextCenter(recentHistory, frames[frameIdx]!.timestamp);
-        const match = trackElementInFrame(rgb, templatePyramid, pred.x, pred.y, config);
-        const status = classifyTrackStatus(
-          match.score,
-          match.visibleFraction,
-          config.lowConfidenceThreshold,
-        );
-        const point: TrackedPoint = {
-          frameIndex: frameIdx,
-          timestamp: frames[frameIdx]!.timestamp,
-          x: match.centerX,
-          y: match.centerY,
-          confidence: match.score,
-          status,
-          usedFullFrameSearch: match.usedFullFrameSearch,
-          visibleFraction: match.visibleFraction,
-        };
+        const { point, reliable } = measureFramePoint(rgb, frameIdx, recentHistory, lastReliable);
         results[frameIdx] = point;
 
-        if (status !== 'low-confidence') {
+        if (reliable) {
+          lastReliable = { x: point.x, y: point.y, scale: point.scale };
           recentHistory.push(point);
           if (recentHistory.length > 3) {
             recentHistory.shift();
@@ -803,6 +867,7 @@ async function handleTrackPosition(
       refFrameIndex,
       refBox,
       emptyFrameIndex,
+      trackScale,
       maskKeptFraction,
       points: finalPoints,
       elapsedMs,

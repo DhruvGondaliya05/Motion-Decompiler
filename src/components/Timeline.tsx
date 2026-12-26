@@ -215,6 +215,8 @@ export function Timeline({
                 cls = 'conf-seg conf-empty';
               } else if (pt?.status === 'manual') {
                 cls = 'conf-seg conf-manual';
+              } else if (pt?.status === 'low-opacity') {
+                cls = 'conf-seg conf-opacity';
               } else if (pt?.status === 'low-confidence') {
                 cls = 'conf-seg conf-low';
               } else if (pt?.status === 'partial-edge') {

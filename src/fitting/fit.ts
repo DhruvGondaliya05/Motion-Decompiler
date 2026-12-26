@@ -140,7 +140,41 @@ function fitBezier(prepared: PreparedAxis): BezierFit {
   const steps = [0.12, 0.2, 0.12, 0.2, 0.04, 0.12];
 
   const solved = multiStartNelderMead(objective, starts, steps, 900, 1e-11);
-  const best = decode(solved.params);
+  let best = decode(solved.params);
+
+  // If the measured data never genuinely overshoots or anticipates, prefer a monotonic
+  // [0, 1] cubic-bezier unless an unconstrained overshoot meaningfully lowers the fit loss.
+  if (prepared.overshootCount === 0 && prepared.peakProgress <= 1.01 && (best.y1 < 0 || best.y1 > 1 || best.y2 < 0 || best.y2 > 1)) {
+    const decodeMono = (p: readonly number[]) => {
+      const x1 = clamp(p[0]!, 0, 1);
+      const y1 = clamp(p[1]!, 0, 1);
+      const x2 = clamp(p[2]!, 0, 1);
+      const y2 = clamp(p[3]!, 0, 1);
+      const t0Sec = clamp(t0Guess + p[4]! * spanGuess, tMin, tMax);
+      const durationSec = clamp(spanGuess * Math.exp(clamp(p[5]!, -2.5, 2.5)), 0.03, 10);
+      return { x1, y1, x2, y2, t0Sec, durationSec };
+    };
+    const objMono = (p: readonly number[]) => {
+      const { x1, y1, x2, y2, t0Sec, durationSec } = decodeMono(p);
+      let penalty = 0;
+      for (const k of [0, 1, 2, 3] as const) {
+        if (p[k]! < 0 || p[k]! > 1) {
+          penalty += 2 * Math.min(Math.abs(p[k]!), Math.abs(p[k]! - 1));
+        }
+      }
+      let loss = 0;
+      for (const pt of points) {
+        const pred = evaluateCubicBezier((pt.timestamp - t0Sec) / durationSec, x1, y1, x2, y2);
+        loss += huberLoss(pt.progress - pred, HUBER_DELTA);
+      }
+      return loss / points.length + penalty;
+    };
+    const monoStarts = starts.slice(0, 6);
+    const monoSolved = multiStartNelderMead(objMono, monoStarts, steps, 900, 1e-11);
+    if (monoSolved.loss <= solved.loss * 1.15) {
+      best = decodeMono(monoSolved.params);
+    }
+  }
   const metrics = computeResiduals(prepared, (ts) =>
     evaluateCubicBezier((ts - best.t0Sec) / best.durationSec, best.x1, best.y1, best.x2, best.y2),
   );
@@ -288,7 +322,10 @@ function chooseRecommendation(
   };
 }
 
-export function fitSingleAxis(trackedPoints: readonly TrackedPoint[], axis: 'x' | 'y'): AxisFitResult {
+export function fitSingleAxis(
+  trackedPoints: readonly TrackedPoint[],
+  axis: 'x' | 'y' | 'scale' | 'opacity',
+): AxisFitResult {
   const prepared = prepareAxisSignal(trackedPoints, axis);
   const bezier = fitBezier(prepared);
   const spring = fitSpring(prepared);
@@ -347,6 +384,8 @@ export function evaluateAxisFit(
 export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): MotionFitResult {
   const prepX = prepareAxisSignal(trackedPoints, 'x');
   const prepY = prepareAxisSignal(trackedPoints, 'y');
+  const prepScale = prepareAxisSignal(trackedPoints, 'scale');
+  const prepOpacity = prepareAxisSignal(trackedPoints, 'opacity');
   const notes: string[] = [];
 
   if (prepX.isRoundTrip || prepY.isRoundTrip) {
@@ -355,22 +394,29 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
     );
   }
 
-  if (!prepX.hasMotion && !prepY.hasMotion) {
+  const anyMotion =
+    prepX.hasMotion || prepY.hasMotion || prepScale.hasMotion || prepOpacity.hasMotion;
+
+  if (!anyMotion) {
     return {
       mode: 'none',
       primary: null,
       xAxis: null,
       yAxis: null,
+      scaleAxis: null,
+      opacityAxis: null,
       combinedCurveDiffPct: null,
       notes: [
         ...notes,
-        'No movement beyond tracking noise was detected. Track a moving element or check for low-confidence frames.',
+        'No movement, scale, or opacity change beyond tracking noise was detected.',
       ],
     };
   }
 
   const xAxis = prepX.hasMotion ? fitSingleAxis(trackedPoints, 'x') : null;
   const yAxis = prepY.hasMotion ? fitSingleAxis(trackedPoints, 'y') : null;
+  const scaleAxis = prepScale.hasMotion ? fitSingleAxis(trackedPoints, 'scale') : null;
+  const opacityAxis = prepOpacity.hasMotion ? fitSingleAxis(trackedPoints, 'opacity') : null;
 
   if (xAxis && xAxis.prepared.droppedRepeatCount > 0) {
     notes.push(
@@ -383,62 +429,39 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
     );
   }
 
-  if (xAxis && !yAxis) {
-    return {
-      mode: 'single',
-      primary: xAxis,
-      xAxis,
-      yAxis: null,
-      combinedCurveDiffPct: null,
-      notes,
-    };
+  let mode: MotionFitResult['mode'] = 'single';
+  let combinedCurveDiffPct: number | null = null;
+
+  if (xAxis && yAxis) {
+    let maxDiff = 0;
+    for (const pt of yAxis.prepared.fitPoints) {
+      const pFromX = evaluateChoiceAt(xAxis, xAxis.recommendation, pt.timestamp);
+      const diff = Math.abs(pt.progress - pFromX);
+      if (diff > maxDiff) maxDiff = diff;
+    }
+    combinedCurveDiffPct = maxDiff * 100;
+    if (combinedCurveDiffPct > 2.0) {
+      mode = 'separate-xy';
+      notes.push(
+        `X and Y follow different timing curves (${combinedCurveDiffPct.toFixed(1)}% max difference), so CSS export uses two nested wrappers.`,
+      );
+    }
   }
 
-  if (yAxis && !xAxis) {
-    return {
-      mode: 'single',
-      primary: yAxis,
-      xAxis: null,
-      yAxis,
-      combinedCurveDiffPct: null,
-      notes,
-    };
-  }
+  const primary: AxisFitResult =
+    xAxis && yAxis
+      ? Math.abs(xAxis.prepared.distancePx) >= Math.abs(yAxis.prepared.distancePx)
+        ? xAxis
+        : yAxis
+      : xAxis ?? yAxis ?? scaleAxis ?? opacityAxis!;
 
-  // Both X and Y moved — test whether X's recommended curve also fits Y within 2%.
-  const xFit = xAxis!;
-  const yFit = yAxis!;
-  let maxDiff = 0;
-  for (const pt of yFit.prepared.fitPoints) {
-    const pFromX = evaluateChoiceAt(xFit, xFit.recommendation, pt.timestamp);
-    const diff = Math.abs(pt.progress - pFromX);
-    if (diff > maxDiff) maxDiff = diff;
-  }
-  const combinedCurveDiffPct = maxDiff * 100;
-  const needsSeparate = combinedCurveDiffPct > 2.0;
-
-  if (needsSeparate) {
-    notes.push(
-      `X and Y follow different timing curves (${combinedCurveDiffPct.toFixed(1)}% max difference), so CSS export uses two nested wrappers.`,
-    );
-    return {
-      mode: 'separate-xy',
-      primary:
-        Math.abs(xFit.prepared.distancePx) >= Math.abs(yFit.prepared.distancePx) ? xFit : yFit,
-      xAxis: xFit,
-      yAxis: yFit,
-      combinedCurveDiffPct,
-      notes,
-    };
-  }
-
-  const primary =
-    Math.abs(xFit.prepared.distancePx) >= Math.abs(yFit.prepared.distancePx) ? xFit : yFit;
   return {
-    mode: 'single',
+    mode,
     primary,
-    xAxis: xFit,
-    yAxis: yFit,
+    xAxis,
+    yAxis,
+    scaleAxis,
+    opacityAxis,
     combinedCurveDiffPct,
     notes,
   };

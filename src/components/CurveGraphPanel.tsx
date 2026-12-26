@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { evaluateAxisFit } from '../fitting/fit';
-import type { AxisFitResult, FitChoice, MotionFitResult } from '../fitting/types';
+import type { AxisFitResult, AxisName, FitChoice, MotionFitResult } from '../fitting/types';
 import { findNearestFrameIndex } from '../video/frameTiming';
 import type { FrameEntry } from '../video/types';
 
@@ -11,7 +11,7 @@ interface CurveGraphPanelProps {
   readonly frames: readonly FrameEntry[];
   readonly currentTimestamp: number;
   readonly showGhostOverlay: boolean;
-  readonly onSelectAxis: (axis: 'x' | 'y') => void;
+  readonly onSelectAxis: (axis: AxisName) => void;
   readonly onSelectChoice: (choice: FitChoice) => void;
   readonly onToggleGhostOverlay: () => void;
   readonly onScrubToFrame: (frameIndex: number) => void;
@@ -154,24 +154,53 @@ export function CurveGraphPanel({
         </div>
 
         <div className="curve-controls">
-          {motionFit.xAxis && motionFit.yAxis ? (
+          {([
+            ['x', 'X', motionFit.xAxis],
+            ['y', 'Y', motionFit.yAxis],
+            ['scale', 'Scale', motionFit.scaleAxis],
+            ['opacity', 'Opacity', motionFit.opacityAxis],
+          ] as const).filter((item) => item[2] !== null).length > 1 ? (
             <div className="zoom-control" role="group" aria-label="Axis">
-              <button
-                type="button"
-                className="zoom-button"
-                aria-pressed={activeAxis.axis === 'x'}
-                onClick={() => onSelectAxis('x')}
-              >
-                X
-              </button>
-              <button
-                type="button"
-                className="zoom-button"
-                aria-pressed={activeAxis.axis === 'y'}
-                onClick={() => onSelectAxis('y')}
-              >
-                Y
-              </button>
+              {motionFit.xAxis ? (
+                <button
+                  type="button"
+                  className="zoom-button"
+                  aria-pressed={activeAxis.axis === 'x'}
+                  onClick={() => onSelectAxis('x')}
+                >
+                  X
+                </button>
+              ) : null}
+              {motionFit.yAxis ? (
+                <button
+                  type="button"
+                  className="zoom-button"
+                  aria-pressed={activeAxis.axis === 'y'}
+                  onClick={() => onSelectAxis('y')}
+                >
+                  Y
+                </button>
+              ) : null}
+              {motionFit.scaleAxis ? (
+                <button
+                  type="button"
+                  className="zoom-button"
+                  aria-pressed={activeAxis.axis === 'scale'}
+                  onClick={() => onSelectAxis('scale')}
+                >
+                  Scale
+                </button>
+              ) : null}
+              {motionFit.opacityAxis ? (
+                <button
+                  type="button"
+                  className="zoom-button"
+                  aria-pressed={activeAxis.axis === 'opacity'}
+                  onClick={() => onSelectAxis('opacity')}
+                >
+                  Opacity
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -337,13 +366,21 @@ export function CurveGraphPanel({
           <div>
             <dt>Avg fit error</dt>
             <dd className="mono-num" data-testid="fit-avg-error">
-              {activeFitStats.avgErrorPct.toFixed(2)}% ({activeFitStats.avgErrorPx.toFixed(2)} px)
+              {activeAxis.axis === 'scale'
+                ? `${activeFitStats.avgErrorPct.toFixed(2)}% (${activeFitStats.avgErrorPx.toFixed(3)}×)`
+                : activeAxis.axis === 'opacity'
+                  ? `${activeFitStats.avgErrorPct.toFixed(2)}% (${activeFitStats.avgErrorPx.toFixed(3)} α)`
+                  : `${activeFitStats.avgErrorPct.toFixed(2)}% (${activeFitStats.avgErrorPx.toFixed(2)} px)`}
             </dd>
           </div>
           <div>
             <dt>Worst fit error</dt>
             <dd className="mono-num" data-testid="fit-worst-error">
-              {activeFitStats.worstErrorPct.toFixed(2)}% ({activeFitStats.worstErrorPx.toFixed(2)} px · F{activeFitStats.worstFrameIndex + 1})
+              {activeAxis.axis === 'scale'
+                ? `${activeFitStats.worstErrorPct.toFixed(2)}% (${activeFitStats.worstErrorPx.toFixed(3)}× · F${activeFitStats.worstFrameIndex + 1})`
+                : activeAxis.axis === 'opacity'
+                  ? `${activeFitStats.worstErrorPct.toFixed(2)}% (${activeFitStats.worstErrorPx.toFixed(3)} α · F${activeFitStats.worstFrameIndex + 1})`
+                  : `${activeFitStats.worstErrorPct.toFixed(2)}% (${activeFitStats.worstErrorPx.toFixed(2)} px · F${activeFitStats.worstFrameIndex + 1})`}
             </dd>
           </div>
         </dl>

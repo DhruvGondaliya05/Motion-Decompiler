@@ -17,17 +17,18 @@ function computeStdDev(values: readonly number[]): number {
   return Math.sqrt(sq / (values.length - 1));
 }
 
-function estimateStillNoise(values: readonly number[]): number {
+function estimateStillNoise(values: readonly number[], isUnitAxis: boolean): number {
+  const floor = isUnitAxis ? 0.002 : 0.05;
   const n = values.length;
   if (n < 6) {
-    return 0.05;
+    return floor;
   }
   const win = Math.max(4, Math.min(10, Math.floor(n * 0.18)));
   const head = values.slice(0, win);
   const tail = values.slice(n - win);
   const headStd = computeStdDev(head);
   const tailStd = computeStdDev(tail);
-  return Math.max(0.05, Math.min(headStd, tailStd));
+  return Math.max(floor, Math.min(headStd, tailStd));
 }
 
 /**
@@ -39,11 +40,25 @@ export function prepareAxisSignal(
   axis: AxisName,
 ): PreparedAxis {
   const usable = trackedPoints
-    .filter((pt) => pt.status !== 'low-confidence' && Number.isFinite(pt.timestamp))
+    .filter((pt) => {
+      if (pt.status === 'low-confidence' || !Number.isFinite(pt.timestamp)) {
+        return false;
+      }
+      if (axis === 'opacity') {
+        return pt.opacity !== null && Number.isFinite(pt.opacity);
+      }
+      return pt.status !== 'low-opacity';
+    })
     .slice()
     .sort((a, b) => a.timestamp - b.timestamp);
 
-  const values = usable.map((pt) => (axis === 'x' ? pt.x : pt.y));
+  const values = usable.map((pt) => {
+    if (axis === 'x') return pt.x;
+    if (axis === 'y') return pt.y;
+    if (axis === 'scale') return pt.scale;
+    return pt.opacity ?? 0;
+  });
+  const isUnitAxis = axis === 'scale' || axis === 'opacity';
   if (usable.length < 3) {
     const fallbackVal = values[0] ?? 0;
     const t0 = usable[0]?.timestamp ?? 0;
@@ -68,11 +83,9 @@ export function prepareAxisSignal(
     };
   }
 
-  const noiseStdDev = estimateStillNoise(values);
+  const rawNoise = estimateStillNoise(values, isUnitAxis);
+  const noiseStdDev = isUnitAxis ? Math.min(rawNoise, 0.05) : rawNoise;
   const edgeWin = Math.max(2, Math.min(8, Math.floor(values.length * 0.12)));
-  const startValue = computeMedian(values.slice(0, edgeWin));
-  const endValue = computeMedian(values.slice(values.length - edgeWin));
-  const distancePx = endValue - startValue;
 
   let minVal = values[0]!;
   let maxVal = values[0]!;
@@ -81,9 +94,28 @@ export function prepareAxisSignal(
     if (v > maxVal) maxVal = v;
   }
   const excursion = maxVal - minVal;
-  const isRoundTrip =
-    excursion > 8.0 && Math.abs(distancePx) < excursion * 0.15;
-  const motionThreshold = Math.max(2.0, 6 * noiseStdDev);
+
+  const headSlice = values.slice(0, edgeWin);
+  const tailSlice = values.slice(values.length - edgeWin);
+  const headRange = Math.max(...headSlice) - Math.min(...headSlice);
+  const tailRange = Math.max(...tailSlice) - Math.min(...tailSlice);
+  const stillTol = Math.max(noiseStdDev * 4, excursion * 0.025);
+  // If an element fades in mid-motion (or the clip was trimmed), the first frames move rapidly;
+  // taking their median would invent a false midpoint start and turn earlier frames negative.
+  const headIsStill = headRange <= stillTol;
+  const tailIsStill = tailRange <= stillTol;
+  const startValue = headIsStill ? computeMedian(headSlice) : values[0]!;
+  const endValue = tailIsStill ? computeMedian(tailSlice) : values[values.length - 1]!;
+  const distancePx = endValue - startValue;
+
+  const isRoundTrip = isUnitAxis
+    ? excursion > 0.08 && Math.abs(distancePx) < excursion * 0.15
+    : excursion > 8.0 && Math.abs(distancePx) < excursion * 0.15;
+  const motionThreshold = isUnitAxis
+    ? axis === 'scale'
+      ? Math.max(0.03, 5 * noiseStdDev)
+      : Math.max(0.05, 5 * noiseStdDev)
+    : Math.max(2.0, 6 * noiseStdDev);
   const hasMotion = !isRoundTrip && Math.abs(distancePx) > motionThreshold;
 
   const firstTs = usable[0]!.timestamp;
@@ -119,7 +151,9 @@ export function prepareAxisSignal(
   }
 
   const progressValues = values.map((v) => (v - startValue) / distancePx);
-  const moveEpsPx = Math.max(0.4, 4 * noiseStdDev, Math.abs(distancePx) * 0.004);
+  const moveEpsPx = isUnitAxis
+    ? Math.max(0.003, 3 * noiseStdDev, Math.abs(distancePx) * 0.004)
+    : Math.max(0.4, 4 * noiseStdDev, Math.abs(distancePx) * 0.004);
 
   let firstMoveIdx = 0;
   for (let i = 0; i < values.length; i += 1) {
@@ -143,7 +177,9 @@ export function prepareAxisSignal(
   const activeSpanSec = Math.max(0.05, settleSec - firstMoveSec);
 
   // Detect repeated frames in the middle of fast motion only (never near spring settle or peaks).
-  const repeatDiffThreshold = Math.max(0.15, 2.0 * noiseStdDev);
+  const repeatDiffThreshold = isUnitAxis
+    ? Math.max(0.003, 1.5 * noiseStdDev)
+    : Math.max(0.15, 2.0 * noiseStdDev);
   const fastVelocityThreshold = (Math.abs(distancePx) / activeSpanSec) * 0.35;
   const points: SignalPoint[] = [];
   let droppedRepeatCount = 0;
