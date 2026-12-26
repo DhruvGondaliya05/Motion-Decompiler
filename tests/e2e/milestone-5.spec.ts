@@ -56,6 +56,7 @@ test('Milestone 5: scale, opacity (with/without empty frame), and combined track
   await page.keyboard.press('End');
   await expect(page.getByTestId('frame-counter')).toHaveText(/^(\d+) \/ \1$/);
   await expect(page.getByText('Decoding…')).toHaveCount(0);
+  await page.getByText('Optional: fading or resizing?').click();
   await page.getByLabel('Track scale (0.2×–3×)').check();
 
   await page.getByRole('button', { name: 'Draw box' }).click();
@@ -109,6 +110,10 @@ test('Milestone 5: scale, opacity (with/without empty frame), and combined track
   await page.keyboard.press('Home');
   await expect(page.getByTestId('frame-counter')).toHaveText(/^1 \//);
   await expect(page.getByText('Decoding…')).toHaveCount(0);
+  const optDrawer = page.locator('details.drawer', { hasText: 'Optional: fading or resizing?' });
+  if ((await optDrawer.getAttribute('open')) === null) {
+    await optDrawer.locator('summary').click();
+  }
   await page.getByRole('button', { name: 'Mark empty frame' }).click();
   await expect(page.getByRole('button', { name: 'Clear empty frame' })).toBeVisible();
 
@@ -156,6 +161,7 @@ test('Milestone 5: scale, opacity (with/without empty frame), and combined track
   await page.keyboard.press('Home');
   await expect(page.getByTestId('frame-counter')).toHaveText(/^1 \//);
   await expect(page.getByText('Decoding…')).toHaveCount(0);
+  await page.getByText('Optional: fading or resizing?').click();
   await page.getByRole('button', { name: 'Mark empty frame' }).click();
 
   await page.keyboard.press('End');

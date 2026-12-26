@@ -121,6 +121,7 @@ test('Milestone 4: curve fitting benchmark, synced graph, ghost box, and CSS exp
       expect(scrubbedCounter).not.toMatch(/^121 \/ 121$/);
 
       // Verify recording scale 2x halves the exported CSS translate distance (310px -> ~155px).
+      await page.getByText('Compare curves & adjust speed/scale').click();
       const css1x = (await page.getByTestId('css-export-code').textContent()) ?? '';
       expect(css1x).toMatch(/translate:\s*3\d\d(\.\d)?px/);
       await page.getByRole('group', { name: 'Recording scale' }).getByRole('button', { name: '2×' }).click();

@@ -54,7 +54,7 @@ test('Milestone 2: Try a sample and Test Lab clip generator end to end', async (
   await page.screenshot({ path: 'test-results/m2-test-lab-light.png', fullPage: true });
 
   await page.getByRole('button', { name: 'Dark', exact: true }).click();
-  await expect(page.locator('.lab-detail')).toHaveCSS('background-color', 'rgb(28, 30, 35)');
+  await expect(page.locator('.lab-detail')).toHaveCSS('background-color', 'rgb(20, 25, 35)');
   await page.screenshot({ path: 'test-results/m2-test-lab-dark.png', fullPage: true });
 
   // Check mobile Test Lab width has zero horizontal overflow.

@@ -84,6 +84,7 @@ test('Milestone 6: GSAP, Motion (motion/react), and deterministic JSON exports w
   expect(gsapXMid).toBeGreaterThan(gsapXStart + 35);
 
   // Verify recording scale 2x halves GSAP distance.
+  await page.getByText('Compare curves & adjust speed/scale').click();
   await page.getByRole('group', { name: 'Recording scale' }).getByRole('button', { name: '2×' }).click();
   await expect(gsapCode1x).toContainText(/x:\s*15\d(\.\d)?,/);
   await page.getByRole('group', { name: 'Recording scale' }).getByRole('button', { name: '1×' }).click();
@@ -160,6 +161,7 @@ test('Milestone 6: GSAP, Motion (motion/react), and deterministic JSON exports w
   await page.keyboard.press('Home');
   await expect(page.getByTestId('frame-counter')).toHaveText(/^1 \//);
   await expect(page.getByText('Decoding…')).toHaveCount(0);
+  await page.getByText('Optional: fading or resizing?').click();
   await page.getByRole('button', { name: 'Mark empty frame' }).click();
 
   await page.keyboard.press('End');

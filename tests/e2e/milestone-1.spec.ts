@@ -141,13 +141,13 @@ test('Milestone 1: Start screen, invalid file guard, and frame-accurate VFR step
   });
 
   await page.goto('./');
-  await expect(page.getByRole('heading', { name: 'Inspect an animation frame by frame' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Turn any UI animation video into code' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await page.screenshot({ path: 'test-results/m1-start-light.png', fullPage: true });
 
   await page.getByRole('button', { name: 'Dark', exact: true }).click();
-  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(28, 30, 35)');
+  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(20, 25, 35)');
   await page.screenshot({ path: 'test-results/m1-start-dark.png', fullPage: true });
 
   // Reject a non-video file with a clear plain-English error.
@@ -214,7 +214,7 @@ test('Milestone 1: Start screen, invalid file guard, and frame-accurate VFR step
   await expect(page.getByTestId('frame-counter')).toHaveText(`1 / ${UNEVEN_TIMESTAMPS_SEC.length}`);
 
   await page.getByRole('button', { name: 'Open another clip' }).click();
-  await expect(page.getByRole('heading', { name: 'Inspect an animation frame by frame' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Turn any UI animation video into code' })).toBeVisible();
 
   expect(externalRequests).toEqual([]);
   expect(consoleErrors).toEqual([]);
