@@ -76,12 +76,11 @@ test('Milestone 6: GSAP, Motion (motion/react), and deterministic JSON exports w
   const gsapPuck = page.getByTestId('gsap-preview-puck');
   await expect(gsapPuck).toBeVisible({ timeout: 10_000 });
   await gsapPuck.scrollIntoViewIfNeeded();
+  const gsapTrackLeft = (await gsapPuck.locator('..').boundingBox())!.x;
   await page.getByRole('button', { name: 'Replay' }).click();
-  await page.waitForTimeout(30);
-  const gsapXStart = (await gsapPuck.boundingBox())!.x;
-  await page.waitForTimeout(260);
-  const gsapXMid = (await gsapPuck.boundingBox())!.x;
-  expect(gsapXMid).toBeGreaterThan(gsapXStart + 35);
+  await expect
+    .poll(async () => (await gsapPuck.boundingBox())!.x, { timeout: 2500 })
+    .toBeGreaterThan(gsapTrackLeft + 100);
 
   // Verify recording scale 2x halves GSAP distance.
   await page.getByText('Compare curves & adjust speed/scale').click();

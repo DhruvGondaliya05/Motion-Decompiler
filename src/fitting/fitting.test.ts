@@ -162,6 +162,8 @@ describe('curve fitting pipeline', () => {
         endNotVisible: false,
         startNotVisible: false,
         partialReason: null,
+        roundTrip: null,
+        unreliableReason: null,
         notes: [],
       },
       'spring',
@@ -277,5 +279,131 @@ describe('curve fitting pipeline', () => {
     expect(Math.abs(fit.scaleAxis!.prepared.startValue - 0.8)).toBeLessThanOrEqual(0.01);
     expect(Math.abs(fit.scaleAxis!.prepared.endValue - 1.0)).toBeLessThanOrEqual(0.005);
     expect(Math.abs(fit.scaleAxis!.bezier.durationSec * 1000 - 300)).toBeLessThanOrEqual(16.7);
+  });
+
+  it('splits round-trip position motion (A->B->A) at the turning point and fits both legs', () => {
+    // 0..0.25s rest at 140, 0.25..0.65s ease-out to 420, 0.65..0.95s hold at 420, 0.95..1.35s ease-in back to 140, 1.35..1.6s rest.
+    const pts: TrackedPoint[] = Array.from({ length: 97 }, (_, i) => {
+      const t = i / 60;
+      let x = 140;
+      if (t >= 0.25 && t < 0.65) {
+        x = 140 + 280 * evaluateCubicBezier((t - 0.25) / 0.4, 0, 0, 0.58, 1);
+      } else if (t >= 0.65 && t < 0.95) {
+        x = 420;
+      } else if (t >= 0.95 && t < 1.35) {
+        x = 420 - 280 * evaluateCubicBezier((t - 0.95) / 0.4, 0.42, 0, 1, 1);
+      }
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x,
+        y: 180,
+        scale: 1,
+        opacity: null,
+        confidence: 0.995,
+        status: i === 96 ? 'reference' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: 1,
+      };
+    });
+
+    const fit = fitTrackedMotion(pts);
+    expect(fit.mode).toBe('round-trip');
+    expect(fit.xAxis).not.toBeNull();
+    expect(fit.primary).not.toBeNull();
+    expect(fit.roundTrip).not.toBeNull();
+    expect(Math.abs(fit.xAxis!.prepared.startValue - 140)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fit.xAxis!.prepared.endValue - 420)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fit.roundTrip!.outboundDurationSec * 1000 - 400)).toBeLessThanOrEqual(30);
+    expect(Math.abs(fit.roundTrip!.holdDurationSec * 1000 - 300)).toBeLessThanOrEqual(45);
+    expect(Math.abs(fit.roundTrip!.returnDurationSec * 1000 - 400)).toBeLessThanOrEqual(30);
+    expect(fit.xAxis!.bezier.worstErrorPct).toBeLessThanOrEqual(2.5);
+  });
+
+  it('splits round-trip scale motion (1.0->1.35->1.0) at the turning point without a hold', () => {
+    const pts: TrackedPoint[] = Array.from({ length: 85 }, (_, i) => {
+      const t = i / 60;
+      let scale = 1.0;
+      if (t >= 0.2 && t < 0.6) {
+        scale = 1.0 + 0.35 * evaluateCubicBezier((t - 0.2) / 0.4, 0.25, 0.1, 0.25, 1);
+      } else if (t >= 0.6 && t < 1.0) {
+        scale = 1.35 - 0.35 * evaluateCubicBezier((t - 0.6) / 0.4, 0.25, 0.1, 0.25, 1);
+      }
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x: 320,
+        y: 180,
+        scale,
+        opacity: null,
+        confidence: 0.99,
+        status: i === 84 ? 'reference' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: 1,
+      };
+    });
+
+    const fit = fitTrackedMotion(pts);
+    expect(fit.mode).toBe('round-trip');
+    expect(fit.scaleAxis).not.toBeNull();
+    expect(fit.primary).not.toBeNull();
+    expect(Math.abs(fit.scaleAxis!.prepared.startValue - 1.0)).toBeLessThanOrEqual(0.01);
+    expect(Math.abs(fit.scaleAxis!.prepared.endValue - 1.35)).toBeLessThanOrEqual(0.01);
+    expect(fit.roundTrip).not.toBeNull();
+    expect(fit.roundTrip!.holdDurationSec).toBeLessThanOrEqual(0.08);
+  });
+
+  it('suppresses fake small motion when many frames are low-confidence (rotation or scale off) but keeps exits and clean nudges', () => {
+    // Rotating card or scaling card with trackScale off: 45/96 frames low-confidence, remaining frames jitter ~7 px.
+    const rotatePts: TrackedPoint[] = Array.from({ length: 96 }, (_, i) => {
+      const lowConf = i >= 18 && i < 63;
+      const fakeShift = i < 18 ? 0 : 7;
+      return {
+        frameIndex: i,
+        timestamp: i / 60,
+        x: 320 + fakeShift + (i % 3 === 0 ? 0.6 : 0),
+        y: 180 - (i >= 18 ? 3 : 0),
+        scale: 1,
+        opacity: null,
+        confidence: lowConf ? 0.35 : 0.92,
+        status: i === 95 ? 'reference' : lowConf ? 'low-confidence' : 'tracked',
+        usedFullFrameSearch: lowConf,
+        visibleFraction: 1,
+      };
+    });
+
+    const rotFit = fitTrackedMotion(rotatePts, {
+      refBox: { x: 260, y: 140, width: 120, height: 80 },
+      trackScale: false,
+      emptyFrameIndex: null,
+    });
+    expect(rotFit.mode).toBe('unreliable');
+    expect(rotFit.primary).toBeNull();
+    expect(rotFit.unreliableReason).toMatch(/rotation|track scale|low-confidence/i);
+
+    // Clean small 10 px nudge (0 low-confidence frames) must still export normally.
+    const nudgePts: TrackedPoint[] = Array.from({ length: 60 }, (_, i) => {
+      const t = i / 60;
+      const u = Math.max(0, Math.min(1, (t - 0.2) / 0.3));
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x: 320 + 10 * evaluateCubicBezier(u, 0.25, 0.1, 0.25, 1),
+        y: 180,
+        scale: 1,
+        opacity: null,
+        confidence: 0.995,
+        status: i === 59 ? 'reference' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: 1,
+      };
+    });
+    const nudgeFit = fitTrackedMotion(nudgePts, {
+      refBox: { x: 260, y: 140, width: 120, height: 80 },
+      trackScale: false,
+      emptyFrameIndex: null,
+    });
+    expect(nudgeFit.mode).toBe('single');
+    expect(nudgeFit.primary).not.toBeNull();
   });
 });

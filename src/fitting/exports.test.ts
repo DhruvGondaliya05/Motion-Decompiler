@@ -242,4 +242,89 @@ describe('GSAP, Motion, and JSON exporters', () => {
     expect(json.fit.endNotVisible).toBe(true);
     expect(typeof json.fit.partialReason).toBe('string');
   });
+
+  it('exports multi-step keyframes for round-trip A->B->A motion across CSS, GSAP, Motion, and JSON', () => {
+    const rtPts: TrackedPoint[] = Array.from({ length: 97 }, (_, i) => {
+      const t = i / 60;
+      let x = 140;
+      let scale = 1.0;
+      if (t >= 0.25 && t < 0.65) {
+        const p = evaluateCubicBezier((t - 0.25) / 0.4, 0, 0, 0.58, 1);
+        x = 140 + 240 * p;
+        scale = 1.0 + 0.2 * p;
+      } else if (t >= 0.65 && t < 0.95) {
+        x = 380;
+        scale = 1.2;
+      } else if (t >= 0.95 && t < 1.35) {
+        const p = evaluateCubicBezier((t - 0.95) / 0.4, 0.42, 0, 1, 1);
+        x = 380 - 240 * p;
+        scale = 1.2 - 0.2 * p;
+      }
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x,
+        y: 180,
+        scale,
+        opacity: null,
+        confidence: 0.99,
+        status: i === 96 ? 'reference' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: 1,
+      };
+    });
+
+    const motion = fitTrackedMotion(rtPts);
+    expect(motion.mode).toBe('round-trip');
+    const settings = { recordingScale: 1 as const, slowMoFactor: 1 as const };
+
+    const css = buildCssExport(motion, 'bezier', settings);
+    expect(css.code).toContain('0%');
+    expect(css.code).toContain('100%');
+    expect(css.code).toContain('240px');
+    expect(css.code).toContain('1.2');
+    expect(css.code).toContain('animation-timing-function');
+    expect(css.preview.keyframes?.length).toBeGreaterThanOrEqual(3);
+
+    const gsap = buildGsapExport(motion, 'bezier', settings);
+    expect(gsap.code).toContain('gsap.timeline()');
+    expect(gsap.code).toContain('decompiledOut');
+    expect(gsap.code).toContain('decompiledReturn');
+
+    const mot = buildMotionExport(motion, 'bezier', settings);
+    expect(mot.code).toContain('times:');
+    expect(mot.code).toMatch(/x:\s*\[0,\s*240/);
+    expect(mot.preview.keyframeOffsets?.length).toBeGreaterThanOrEqual(3);
+
+    const trackingResult: TrackingResult = {
+      refFrameIndex: rtPts.length - 1,
+      refBox: { x: 92, y: 146, width: 96, height: 68 },
+      emptyFrameIndex: null,
+      trackScale: true,
+      maskKeptFraction: null,
+      points: rtPts,
+      elapsedMs: 90,
+      minConfidence: 0.99,
+      medianConfidence: 0.99,
+      lowConfidenceFrameIndices: [],
+      lowOpacityFrameIndices: [],
+      invisibleCandidateFrameIndices: [],
+      fullFrameFallbackCount: 0,
+    };
+    const json = JSON.parse(
+      buildJsonExport({
+        metadata: DUMMY_META,
+        trackingResult,
+        motion,
+        activeAxis: motion.primary,
+        selectedChoice: 'bezier',
+        settings,
+        groundTruth: null,
+      }),
+    ) as { fit: { mode: string; roundTrip?: { outboundDurationSec: number; returnDurationSec: number } | null } };
+    expect(json.fit.mode).toBe('round-trip');
+    expect(json.fit.roundTrip).not.toBeNull();
+    expect(json.fit.roundTrip!.outboundDurationSec).toBeGreaterThan(0.3);
+    expect(json.fit.roundTrip!.returnDurationSec).toBeGreaterThan(0.3);
+  });
 });
