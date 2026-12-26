@@ -1395,10 +1395,60 @@ input {
   color: var(--text-muted);
 }
 
+.export-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background-color: var(--surface-subtle);
+}
+
+.export-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78125rem;
+  font-weight: 650;
+  padding: 6px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.export-tab:hover {
+  color: var(--text);
+}
+
+.export-tab[aria-selected='true'] {
+  color: var(--text);
+  background-color: var(--surface);
+  border-color: var(--border);
+}
+
+.export-subnote {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.code-block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .preview-box {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.preview-puck-loading {
+  opacity: 0.4;
 }
 
 .preview-box-header,

@@ -788,8 +788,10 @@ export function App() {
                 onToggleTrail={() => setShowTrail((shown) => !shown)}
               />
 
-              {motionFit && activeAxisFit ? (
+              {trackingResult && motionFit && activeAxisFit ? (
                 <ExportPanel
+                  metadata={clip.metadata}
+                  trackingResult={trackingResult}
                   motionFit={motionFit}
                   activeAxis={activeAxisFit}
                   selectedChoice={selectedChoice}

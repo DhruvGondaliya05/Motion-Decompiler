@@ -1,14 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildCssExport } from '../fitting/cssExport';
 import {
   CURVE_TARGET_PCT,
   SPRING_PARAM_TARGET_PCT,
   computeFitBenchmark,
 } from '../fitting/fitMetrics';
-import type { AxisFitResult, CssExportSettings, FitChoice, MotionFitResult } from '../fitting/types';
+import { buildGsapExport } from '../fitting/gsapExport';
+import { buildJsonExport } from '../fitting/jsonExport';
+import { buildMotionExport } from '../fitting/motionExport';
+import type {
+  AxisFitResult,
+  CssExportSettings,
+  FitChoice,
+  MotionFitResult,
+} from '../fitting/types';
 import type { GroundTruthManifest } from '../lab/types';
+import type { TrackingResult } from '../tracking/types';
+import type { ClipMetadata } from '../video/types';
+
+type ExportFormat = 'css' | 'gsap' | 'motion' | 'json';
+
+const EXPORT_TABS: readonly { readonly id: ExportFormat; readonly label: string }[] = [
+  { id: 'css', label: 'CSS' },
+  { id: 'gsap', label: 'GSAP' },
+  { id: 'motion', label: 'Motion' },
+  { id: 'json', label: 'JSON' },
+];
+
+const LazyGsapPreviewPuck = lazy(() => import('./GsapPreviewPuck'));
+const LazyMotionPreviewPuck = lazy(() => import('./MotionPreviewPuck'));
 
 interface ExportPanelProps {
+  readonly metadata: ClipMetadata;
+  readonly trackingResult: TrackingResult;
   readonly motionFit: MotionFitResult;
   readonly activeAxis: AxisFitResult;
   readonly selectedChoice: FitChoice;
@@ -19,7 +43,14 @@ interface ExportPanelProps {
   readonly onChangeSettings: (next: CssExportSettings) => void;
 }
 
+function buildDownloadFileName(clipFileName: string): string {
+  const base = clipFileName.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-');
+  return `${base || 'clip'}-motion.json`;
+}
+
 export function ExportPanel({
+  metadata,
+  trackingResult,
   motionFit,
   activeAxis,
   selectedChoice,
@@ -29,15 +60,60 @@ export function ExportPanel({
   onSelectChoice,
   onChangeSettings,
 }: ExportPanelProps) {
+  const [format, setFormat] = useState<ExportFormat>('css');
   const [copied, setCopied] = useState(false);
   const [replayCount, setReplayCount] = useState(0);
   const previewDotRef = useRef<HTMLDivElement | null>(null);
   const animationRef = useRef<Animation | null>(null);
 
-  const exported = useMemo(
+  const cssExport = useMemo(
     () => buildCssExport(motionFit, selectedChoice, settings),
     [motionFit, selectedChoice, settings],
   );
+
+  const gsapExport = useMemo(
+    () => buildGsapExport(motionFit, selectedChoice, settings),
+    [motionFit, selectedChoice, settings],
+  );
+
+  const motionExport = useMemo(
+    () => buildMotionExport(motionFit, selectedChoice, settings),
+    [motionFit, selectedChoice, settings],
+  );
+
+  const jsonCode = useMemo(
+    () =>
+      format === 'json'
+        ? buildJsonExport({
+            metadata,
+            trackingResult,
+            motion: motionFit,
+            activeAxis,
+            selectedChoice,
+            settings,
+            groundTruth,
+          })
+        : '',
+    [activeAxis, format, groundTruth, metadata, motionFit, selectedChoice, settings, trackingResult],
+  );
+
+  const activeCode =
+    format === 'css'
+      ? cssExport.code
+      : format === 'gsap'
+        ? gsapExport.code
+        : format === 'motion'
+          ? motionExport.code
+          : jsonCode;
+
+  const previewLabel =
+    format === 'css'
+      ? cssExport.preview.label
+      : format === 'gsap'
+        ? gsapExport.preview.label
+        : format === 'motion'
+          ? motionExport.preview.label
+          : 'Fitted curve preview';
 
   const benchmark = useMemo(
     () =>
@@ -47,16 +123,22 @@ export function ExportPanel({
     [activeAxis, groundTruth, medianFrameGapMs, selectedChoice],
   );
 
-  // Run the actual exported CSS easing via the browser's Web Animations API
-  // so live preview needs zero inline <style> injection (strict CSP safe).
+  // Run the actual exported CSS easing via the browser's Web Animations API (strict CSP safe)
+  // for CSS and JSON tabs. GSAP and Motion tabs mount their real lazy-loaded libraries instead.
   useEffect(() => {
+    if (format !== 'css' && format !== 'json') {
+      animationRef.current?.cancel();
+      return;
+    }
+
     const el = previewDotRef.current;
     if (!el) return;
     animationRef.current?.cancel();
 
-    const p = exported.preview;
+    const p = cssExport.preview;
     const travelX = p.distanceXCssPx !== 0 ? (p.distanceXCssPx > 0 ? 150 : -150) : 0;
-    const travelY = p.distanceYCssPx !== 0 && p.distanceXCssPx === 0 ? (p.distanceYCssPx > 0 ? 32 : -32) : 0;
+    const travelY =
+      p.distanceYCssPx !== 0 && p.distanceXCssPx === 0 ? (p.distanceYCssPx > 0 ? 10 : -10) : 0;
 
     try {
       animationRef.current = el.animate(
@@ -85,26 +167,76 @@ export function ExportPanel({
     return () => {
       animationRef.current?.cancel();
     };
-  }, [exported.preview, replayCount]);
+  }, [cssExport.preview, format, replayCount]);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [format, activeCode]);
 
   const handleCopy = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(exported.code);
+      await navigator.clipboard.writeText(activeCode);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(false);
     }
-  }, [exported.code]);
+  }, [activeCode]);
+
+  const handleDownloadJson = useCallback(() => {
+    const content =
+      jsonCode ||
+      buildJsonExport({
+        metadata,
+        trackingResult,
+        motion: motionFit,
+        activeAxis,
+        selectedChoice,
+        settings,
+        groundTruth,
+      });
+    const blob = new Blob([content], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = buildDownloadFileName(metadata.fileName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [
+    activeAxis,
+    groundTruth,
+    jsonCode,
+    metadata,
+    motionFit,
+    selectedChoice,
+    settings,
+    trackingResult,
+  ]);
 
   const { bezier, spring, linear, recommendation, recommendationReason } = activeAxis;
+  const activeTabLabel = EXPORT_TABS.find((t) => t.id === format)?.label ?? 'CSS';
+  const measuredAxesLabel = [
+    motionFit.xAxis ? 'X' : null,
+    motionFit.yAxis ? 'Y' : null,
+    motionFit.scaleAxis ? 'Scale' : null,
+    motionFit.opacityAxis ? 'Opacity' : null,
+  ]
+    .filter((item): item is string => item !== null)
+    .join(', ');
 
   return (
-    <section className="export-panel" aria-label="Fitted result and CSS export">
+    <section className="export-panel" aria-label="Fitted result and code export">
       <div className="tracking-header">
-        <h2 className="inspector-title">Fit & CSS export</h2>
+        <h2 className="inspector-title">Fit & export</h2>
         <span className="timing-badge" data-testid="fit-recommendation">
-          Rec: {recommendation === 'bezier' ? 'Bezier' : recommendation === 'spring' ? 'Spring' : 'linear()'}
+          Rec:{' '}
+          {recommendation === 'bezier'
+            ? 'Bezier'
+            : recommendation === 'spring'
+              ? 'Spring'
+              : 'linear()'}
         </span>
       </div>
 
@@ -147,7 +279,8 @@ export function ExportPanel({
           </div>
           <span className="candidate-params">
             k={spring.stiffness.toFixed(1)}, c={spring.damping.toFixed(1)}, ζ=
-            {spring.dampingRatio.toFixed(2)} · settle {(spring.settleDurationSec * 1000).toFixed(0)} ms
+            {spring.dampingRatio.toFixed(2)} · settle {(spring.settleDurationSec * 1000).toFixed(0)}{' '}
+            ms
           </span>
         </button>
 
@@ -212,9 +345,27 @@ export function ExportPanel({
         </div>
       </div>
 
+      <div className="export-tabs" role="tablist" aria-label="Export format">
+        {EXPORT_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            className="export-tab"
+            aria-selected={format === tab.id}
+            onClick={() => {
+              setFormat(tab.id);
+              setReplayCount((c) => c + 1);
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       <div className="preview-box">
         <div className="preview-box-header">
-          <span className="unit-label">Live CSS preview ({exported.preview.label})</span>
+          <span className="unit-label">Live preview ({previewLabel})</span>
           <button
             type="button"
             className="ghost-button button-compact"
@@ -224,27 +375,72 @@ export function ExportPanel({
           </button>
         </div>
         <div className="preview-track">
-          <div
-            ref={previewDotRef}
-            className="preview-puck"
-            data-testid="css-preview-puck"
-          />
+          {format === 'gsap' ? (
+            <Suspense
+              fallback={<div className="preview-puck preview-puck-loading" aria-label="Loading GSAP" />}
+            >
+              <LazyGsapPreviewPuck spec={gsapExport.preview} replayKey={replayCount} />
+            </Suspense>
+          ) : format === 'motion' ? (
+            <Suspense
+              fallback={
+                <div className="preview-puck preview-puck-loading" aria-label="Loading Motion" />
+              }
+            >
+              <LazyMotionPreviewPuck spec={motionExport.preview} replayKey={replayCount} />
+            </Suspense>
+          ) : (
+            <div
+              ref={previewDotRef}
+              className="preview-puck"
+              data-testid={format === 'css' ? 'css-preview-puck' : 'json-preview-puck'}
+            />
+          )}
         </div>
+        {format === 'json' ? (
+          <p className="export-subnote">
+            {trackingResult.points.length} frames · Axes: {measuredAxesLabel || 'none'} · Opacity:{' '}
+            {trackingResult.emptyFrameIndex !== null ? 'measured' : 'null (not measured)'} · Schema
+            v1 (deterministic)
+          </p>
+        ) : format === 'gsap' ? (
+          <p className="export-subnote">
+            Live preview runs GSAP + CustomEase locally (GSAP Standard No-Charge license).
+          </p>
+        ) : format === 'motion' ? (
+          <p className="export-subnote">
+            Live preview runs motion/react locally (MIT license).
+          </p>
+        ) : null}
       </div>
 
       <div className="code-block-wrap">
         <div className="code-block-header">
-          <span className="unit-label">CSS</span>
-          <button
-            type="button"
-            className="ghost-button button-compact"
-            onClick={() => void handleCopy()}
-          >
-            {copied ? 'Copied!' : 'Copy CSS'}
-          </button>
+          <span className="unit-label">{activeTabLabel}</span>
+          <div className="code-block-actions">
+            {format === 'json' ? (
+              <button
+                type="button"
+                className="ghost-button button-compact"
+                onClick={handleDownloadJson}
+              >
+                Download JSON
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="ghost-button button-compact"
+              onClick={() => void handleCopy()}
+            >
+              {copied ? 'Copied!' : `Copy ${activeTabLabel}`}
+            </button>
+          </div>
         </div>
-        <pre className="code-block" data-testid="css-export-code">
-          <code>{exported.code}</code>
+        <pre
+          className="code-block"
+          data-testid={format === 'css' ? 'css-export-code' : `${format}-export-code`}
+        >
+          <code>{activeCode}</code>
         </pre>
       </div>
 
@@ -278,7 +474,8 @@ export function ExportPanel({
             <div>
               <dt>Duration err</dt>
               <dd className="mono-num" data-testid="bench-duration-err">
-                {benchmark.durationErrorMs.toFixed(1)} ms ({benchmark.durationErrorFrames.toFixed(2)}f)
+                {benchmark.durationErrorMs.toFixed(1)} ms ({benchmark.durationErrorFrames.toFixed(2)}
+                f)
               </dd>
             </div>
             {benchmark.stiffnessErrorPct !== null && benchmark.dampingErrorPct !== null ? (
