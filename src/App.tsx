@@ -116,12 +116,20 @@ export function App() {
   }, []);
 
   const motionFit = useMemo(
-    () => (trackingResult ? fitTrackedMotion(trackingResult.points) : null),
+    () =>
+      trackingResult
+        ? fitTrackedMotion(trackingResult.points, {
+            refBox: trackingResult.refBox,
+            trackScale: trackingResult.trackScale,
+            emptyFrameIndex: trackingResult.emptyFrameIndex,
+            invisibleCandidateFrameIndices: trackingResult.invisibleCandidateFrameIndices,
+          })
+        : null,
     [trackingResult],
   );
 
   const activeAxisFit = useMemo(() => {
-    if (!motionFit || motionFit.mode === 'none') {
+    if (!motionFit || motionFit.mode === 'none' || motionFit.mode === 'unreliable') {
       return null;
     }
     if (selectedAxisName === 'scale' && motionFit.scaleAxis) {
@@ -844,7 +852,7 @@ export function App() {
                 onToggleTrail={() => setShowTrail((shown) => !shown)}
               />
 
-              {trackingResult && motionFit && activeAxisFit ? (
+              {trackingResult && motionFit ? (
                 <ExportPanel
                   metadata={clip.metadata}
                   trackingResult={trackingResult}

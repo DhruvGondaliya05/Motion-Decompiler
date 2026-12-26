@@ -72,7 +72,7 @@ export interface BuildJsonExportParams {
   readonly metadata: ClipMetadata;
   readonly trackingResult: TrackingResult;
   readonly motion: MotionFitResult;
-  readonly activeAxis: AxisFitResult;
+  readonly activeAxis: AxisFitResult | null;
   readonly selectedChoice: FitChoice;
   readonly settings: CssExportSettings;
   readonly groundTruth: GroundTruthManifest | null;
@@ -94,12 +94,13 @@ export function buildJsonExport(params: BuildJsonExportParams): string {
     groundTruth,
   } = params;
 
-  const activeFitStats =
-    selectedChoice === 'bezier'
+  const activeFitStats = activeAxis
+    ? selectedChoice === 'bezier'
       ? activeAxis.bezier
       : selectedChoice === 'spring'
         ? activeAxis.spring
-        : activeAxis.linear;
+        : activeAxis.linear
+    : null;
 
   const posTruth = groundTruth
     ? computePositionErrorSummary(trackingResult.points, groundTruth)
@@ -107,9 +108,10 @@ export function buildJsonExport(params: BuildJsonExportParams): string {
   const scaleOpacityTruth = groundTruth
     ? computeScaleOpacityErrorSummary(trackingResult.points, groundTruth)
     : null;
-  const curveBenchmark = groundTruth
-    ? computeFitBenchmark(activeAxis, selectedChoice, groundTruth, metadata.timing.medianGapMs)
-    : null;
+  const curveBenchmark =
+    groundTruth && activeAxis
+      ? computeFitBenchmark(activeAxis, selectedChoice, groundTruth, metadata.timing.medianGapMs)
+      : null;
 
   const payload = {
     schemaVersion: 1,
@@ -155,8 +157,23 @@ export function buildJsonExport(params: BuildJsonExportParams): string {
       endNotVisible: motion.endNotVisible,
       startNotVisible: motion.startNotVisible,
       partialReason: motion.partialReason,
+      unreliableReason: motion.unreliableReason,
+      roundTrip: motion.roundTrip
+        ? {
+            turningFrameIndex: motion.roundTrip.turningFrameIndex,
+            turningTimestampSec: roundOpt(motion.roundTrip.turningTimestampSec, 4),
+            splitTimestampSec: roundOpt(motion.roundTrip.splitTimestampSec, 4),
+            outboundT0Sec: roundOpt(motion.roundTrip.outboundT0Sec, 4),
+            outboundDurationSec: roundOpt(motion.roundTrip.outboundDurationSec / settings.slowMoFactor, 4),
+            holdDurationSec: roundOpt(motion.roundTrip.holdDurationSec / settings.slowMoFactor, 4),
+            returnT0Sec: roundOpt(motion.roundTrip.returnT0Sec, 4),
+            returnDurationSec: roundOpt(motion.roundTrip.returnDurationSec / settings.slowMoFactor, 4),
+            outboundRecommendation: motion.roundTrip.outboundRecommendation,
+            returnRecommendation: motion.roundTrip.returnRecommendation,
+          }
+        : null,
       primaryAxis: motion.primary?.axis ?? null,
-      selectedAxis: activeAxis.axis,
+      selectedAxis: activeAxis?.axis ?? null,
       selectedChoice,
       combinedCurveDiffPct: roundOpt(motion.combinedCurveDiffPct, 3),
       notes: motion.notes,
@@ -168,16 +185,19 @@ export function buildJsonExport(params: BuildJsonExportParams): string {
       },
     },
     error: {
-      measuredVsFit: {
-        axis: activeAxis.axis,
-        choice: selectedChoice,
-        avgErrorPct: roundOpt(activeFitStats.avgErrorPct, 3),
-        rmsErrorPct: roundOpt(activeFitStats.rmsErrorPct, 3),
-        worstErrorPct: roundOpt(activeFitStats.worstErrorPct, 3),
-        avgErrorUnit: roundOpt(activeFitStats.avgErrorPx, 4),
-        worstErrorUnit: roundOpt(activeFitStats.worstErrorPx, 4),
-        worstFrameIndex: activeFitStats.worstFrameIndex,
-      },
+      measuredVsFit:
+        activeAxis && activeFitStats
+          ? {
+              axis: activeAxis.axis,
+              choice: selectedChoice,
+              avgErrorPct: roundOpt(activeFitStats.avgErrorPct, 3),
+              rmsErrorPct: roundOpt(activeFitStats.rmsErrorPct, 3),
+              worstErrorPct: roundOpt(activeFitStats.worstErrorPct, 3),
+              avgErrorUnit: roundOpt(activeFitStats.avgErrorPx, 4),
+              worstErrorUnit: roundOpt(activeFitStats.worstErrorPx, 4),
+              worstFrameIndex: activeFitStats.worstFrameIndex,
+            }
+          : null,
       vsGroundTruth: groundTruth
         ? {
             curve: groundTruth.curve,

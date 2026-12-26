@@ -379,7 +379,9 @@ export function CurveGraphPanel({
           {(tMin * 1000).toFixed(0)} ms
         </text>
         <text x={(PAD_L + SVG_W - PAD_R) / 2} y={SVG_H - 9} className="axis-label" textAnchor="middle">
-          t0 = {(fitT0 * 1000).toFixed(1)} ms, duration = {(fitDuration * 1000).toFixed(1)} ms
+          {activeAxis.roundTrip
+            ? `out ${(activeAxis.roundTrip.outbound.bezier.durationSec * 1000).toFixed(0)} ms, hold ${(activeAxis.roundTrip.holdDurationSec * 1000).toFixed(0)} ms, back ${(activeAxis.roundTrip.returnLeg.bezier.durationSec * 1000).toFixed(0)} ms`
+            : `t0 = ${(fitT0 * 1000).toFixed(1)} ms, duration = ${(fitDuration * 1000).toFixed(1)} ms`}
         </text>
         <text x={SVG_W - PAD_R} y={SVG_H - 9} className="axis-label" textAnchor="end">
           {(tMax * 1000).toFixed(0)} ms

@@ -4,6 +4,7 @@ import type {
   AxisFitResult,
   CssExportResult,
   CssExportSettings,
+  CssPreviewKeyframe,
   FitChoice,
   MotionFitResult,
 } from './types';
@@ -66,6 +67,23 @@ export function buildCssExport(
   const scale = settings.recordingScale;
   const slowMo = settings.slowMoFactor;
 
+  if (motion.mode === 'unreliable') {
+    return {
+      code: `/* ${motion.unreliableReason ?? 'Tracking was too unreliable to export code.'} */`,
+      preview: {
+        label: 'No reliable export',
+        distanceXCssPx: 0,
+        distanceYCssPx: 0,
+        scaleFrom: 1,
+        scaleTo: 1,
+        opacityFrom: 1,
+        opacityTo: 1,
+        durationMs: 300,
+        easing: 'linear',
+      },
+    };
+  }
+
   if (motion.mode === 'none' || !motion.primary) {
     return {
       code: '/* No measurable motion detected yet. */',
@@ -79,6 +97,148 @@ export function buildCssExport(
         opacityTo: 1,
         durationMs: 300,
         easing: 'linear',
+      },
+    };
+  }
+
+  if (motion.mode === 'round-trip' && motion.primary.roundTrip) {
+    const rt = motion.primary.roundTrip;
+    const outTiming = resolveCssTiming(rt.outbound, selectedChoice, slowMo);
+    const retTiming = resolveCssTiming(rt.returnLeg, selectedChoice, slowMo);
+    const holdSec = rt.holdDurationSec / slowMo;
+    const totalSec = Math.max(0.05, outTiming.durationSec + holdSec + retTiming.durationSec);
+    const outPct = Number(((outTiming.durationSec / totalSec) * 100).toFixed(1));
+    const retStartPct = Number((((outTiming.durationSec + holdSec) / totalSec) * 100).toFixed(1));
+
+    const dxPeak = (motion.xAxis?.roundTrip?.outbound.prepared.distancePx ?? 0) / scale;
+    const dyPeak = (motion.yAxis?.roundTrip?.outbound.prepared.distancePx ?? 0) / scale;
+    const dxEnd = motion.xAxis?.roundTrip
+      ? (motion.xAxis.roundTrip.returnLeg.prepared.endValue -
+          motion.xAxis.roundTrip.outbound.prepared.startValue) /
+        scale
+      : 0;
+    const dyEnd = motion.yAxis?.roundTrip
+      ? (motion.yAxis.roundTrip.returnLeg.prepared.endValue -
+          motion.yAxis.roundTrip.outbound.prepared.startValue) /
+        scale
+      : 0;
+    const sStart = motion.scaleAxis?.roundTrip?.outbound.prepared.startValue ?? 1;
+    const sPeak = motion.scaleAxis?.roundTrip?.outbound.prepared.endValue ?? 1;
+    const sEnd = motion.scaleAxis?.roundTrip?.returnLeg.prepared.endValue ?? sStart;
+    const oStart = motion.opacityAxis?.roundTrip
+      ? Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.outbound.prepared.startValue))
+      : 1;
+    const oPeak = motion.opacityAxis?.roundTrip
+      ? Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.outbound.prepared.endValue))
+      : 1;
+    const oEnd = motion.opacityAxis?.roundTrip
+      ? Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.returnLeg.prepared.endValue))
+      : oStart;
+
+    const propsAt = (dx: number, dy: number, s: number, o: number, easing?: string): string[] => {
+      const lines: string[] = [];
+      if (motion.xAxis || motion.yAxis) {
+        lines.push(`    translate: ${round(dx, 1)}px ${round(dy, 1)}px;`);
+      }
+      if (motion.scaleAxis) lines.push(`    scale: ${round(s, 3)};`);
+      if (motion.opacityAxis) lines.push(`    opacity: ${round(o, 3)};`);
+      if (easing) lines.push(`    animation-timing-function: ${easing};`);
+      return lines;
+    };
+
+    const previewTx = (dx: number) => (dx === 0 ? 0 : Math.max(-150, Math.min(150, (dx / Math.max(1, Math.abs(dxPeak))) * 150)));
+    const previewTy = (dy: number) =>
+      motion.xAxis ? 0 : dy === 0 ? 0 : Math.max(-12, Math.min(12, (dy / Math.max(1, Math.abs(dyPeak))) * 12));
+
+    const blocks: string[] = [
+      `  0% {`,
+      ...propsAt(0, 0, sStart, oStart, outTiming.easing),
+      `  }`,
+    ];
+    const previewKeyframes: CssPreviewKeyframe[] = [
+      {
+        offset: 0,
+        translate: '0px 0px',
+        scale: round(sStart, 3),
+        opacity: oStart,
+        easing: outTiming.easing,
+      },
+    ];
+
+    if (holdSec > 0.025 && retStartPct > outPct + 0.5) {
+      blocks.push(
+        `  ${outPct}% {`,
+        ...propsAt(dxPeak, dyPeak, sPeak, oPeak, 'linear'),
+        `  }`,
+        `  ${retStartPct}% {`,
+        ...propsAt(dxPeak, dyPeak, sPeak, oPeak, retTiming.easing),
+        `  }`,
+      );
+      previewKeyframes.push(
+        {
+          offset: outPct / 100,
+          translate: `${round(previewTx(dxPeak), 1)}px ${round(previewTy(dyPeak), 1)}px`,
+          scale: round(sPeak, 3),
+          opacity: oPeak,
+          easing: 'linear',
+        },
+        {
+          offset: retStartPct / 100,
+          translate: `${round(previewTx(dxPeak), 1)}px ${round(previewTy(dyPeak), 1)}px`,
+          scale: round(sPeak, 3),
+          opacity: oPeak,
+          easing: retTiming.easing,
+        },
+      );
+    } else {
+      blocks.push(
+        `  ${outPct}% {`,
+        ...propsAt(dxPeak, dyPeak, sPeak, oPeak, retTiming.easing),
+        `  }`,
+      );
+      previewKeyframes.push({
+        offset: outPct / 100,
+        translate: `${round(previewTx(dxPeak), 1)}px ${round(previewTy(dyPeak), 1)}px`,
+        scale: round(sPeak, 3),
+        opacity: oPeak,
+        easing: retTiming.easing,
+      });
+    }
+
+    blocks.push(`  100% {`, ...propsAt(dxEnd, dyEnd, sEnd, oEnd), `  }`);
+    previewKeyframes.push({
+      offset: 1,
+      translate: `${round(previewTx(dxEnd), 1)}px ${round(previewTy(dyEnd), 1)}px`,
+      scale: round(sEnd, 3),
+      opacity: oEnd,
+    });
+
+    const code = [
+      `/* Round-trip motion (A -> B -> A) split at turning frame ${rt.turningFrameIndex + 1} */`,
+      `/* Outbound: ${round(outTiming.durationSec * 1000, 0)}ms · Hold: ${round(holdSec * 1000, 0)}ms · Return: ${round(retTiming.durationSec * 1000, 0)}ms */`,
+      `/* Recording scale: ${scale}x · Slow-motion factor: ${slowMo}x */`,
+      `.motion-element {`,
+      `  animation: decompiled-roundtrip ${round(totalSec * 1000, 0)}ms linear forwards;`,
+      `}`,
+      ``,
+      `@keyframes decompiled-roundtrip {`,
+      ...blocks,
+      `}`,
+    ].join('\n');
+
+    return {
+      code,
+      preview: {
+        label: `Round-trip (${selectedChoice})`,
+        distanceXCssPx: dxPeak,
+        distanceYCssPx: dyPeak,
+        scaleFrom: sStart,
+        scaleTo: sPeak,
+        opacityFrom: oStart,
+        opacityTo: oPeak,
+        durationMs: Math.max(80, Math.round(totalSec * 1000)),
+        easing: 'linear',
+        keyframes: previewKeyframes,
       },
     };
   }

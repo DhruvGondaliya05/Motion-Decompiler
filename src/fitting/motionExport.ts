@@ -40,6 +40,7 @@ export interface MotionPreviewSpec {
   readonly xTransition: MotionTransitionSpec | null;
   readonly yTransition: MotionTransitionSpec | null;
   readonly keyframeProgressStops: readonly number[] | null;
+  readonly keyframeOffsets?: readonly number[] | null;
 }
 
 export interface MotionExportResult {
@@ -115,6 +116,27 @@ export function buildMotionExport(
   const recScale = settings.recordingScale;
   const slowMo = settings.slowMoFactor;
 
+  if (motion.mode === 'unreliable') {
+    const fallback: MotionTransitionSpec = { duration: 0.3, ease: [0, 0, 1, 1] };
+    return {
+      code: `// ${motion.unreliableReason ?? 'Tracking was too unreliable to export code.'}`,
+      preview: {
+        label: 'No reliable export',
+        isKeyframeLinear: false,
+        distanceXCssPx: 0,
+        distanceYCssPx: 0,
+        scaleFrom: 1,
+        scaleTo: 1,
+        opacityFrom: 1,
+        opacityTo: 1,
+        transition: fallback,
+        xTransition: null,
+        yTransition: null,
+        keyframeProgressStops: null,
+      },
+    };
+  }
+
   if (motion.mode === 'none' || !motion.primary) {
     const fallback: MotionTransitionSpec = { duration: 0.3, ease: [0, 0, 1, 1] };
     return {
@@ -132,6 +154,127 @@ export function buildMotionExport(
         xTransition: null,
         yTransition: null,
         keyframeProgressStops: null,
+      },
+    };
+  }
+
+  if (motion.mode === 'round-trip' && motion.primary.roundTrip) {
+    const rt = motion.primary.roundTrip;
+    const outDur =
+      (selectedChoice === 'bezier'
+        ? rt.outbound.bezier.durationSec
+        : selectedChoice === 'spring'
+          ? rt.outbound.spring.settleDurationSec
+          : rt.outbound.linear.durationSec) / slowMo;
+    const retDur =
+      (selectedChoice === 'bezier'
+        ? rt.returnLeg.bezier.durationSec
+        : selectedChoice === 'spring'
+          ? rt.returnLeg.spring.settleDurationSec
+          : rt.returnLeg.linear.durationSec) / slowMo;
+    const holdSec = rt.holdDurationSec / slowMo;
+    const totalSec = Math.max(0.05, outDur + holdSec + retDur);
+    const hasHold = holdSec > 0.025;
+    const outFrac = roundNum(outDur / totalSec, 3);
+    const retStartFrac = roundNum((outDur + holdSec) / totalSec, 3);
+    const times = hasHold ? [0, outFrac, retStartFrac, 1] : [0, outFrac, 1];
+
+    const outEase: readonly [number, number, number, number] = [
+      roundNum(rt.outbound.bezier.x1, 3),
+      roundNum(rt.outbound.bezier.y1, 3),
+      roundNum(rt.outbound.bezier.x2, 3),
+      roundNum(rt.outbound.bezier.y2, 3),
+    ];
+    const retEase: readonly [number, number, number, number] = [
+      roundNum(rt.returnLeg.bezier.x1, 3),
+      roundNum(rt.returnLeg.bezier.y1, 3),
+      roundNum(rt.returnLeg.bezier.x2, 3),
+      roundNum(rt.returnLeg.bezier.y2, 3),
+    ];
+    const easeArr = hasHold
+      ? `[[${outEase.join(', ')}], "linear", [${retEase.join(', ')}]]`
+      : `[[${outEase.join(', ')}], [${retEase.join(', ')}]]`;
+
+    const dxPeak = roundNum((motion.xAxis?.roundTrip?.outbound.prepared.distancePx ?? 0) / recScale, 1);
+    const dyPeak = roundNum((motion.yAxis?.roundTrip?.outbound.prepared.distancePx ?? 0) / recScale, 1);
+    const dxEnd = motion.xAxis?.roundTrip
+      ? roundNum(
+          (motion.xAxis.roundTrip.returnLeg.prepared.endValue -
+            motion.xAxis.roundTrip.outbound.prepared.startValue) /
+            recScale,
+          1,
+        )
+      : 0;
+    const dyEnd = motion.yAxis?.roundTrip
+      ? roundNum(
+          (motion.yAxis.roundTrip.returnLeg.prepared.endValue -
+            motion.yAxis.roundTrip.outbound.prepared.startValue) /
+            recScale,
+          1,
+        )
+      : 0;
+    const sStart = roundNum(motion.scaleAxis?.roundTrip?.outbound.prepared.startValue ?? 1, 3);
+    const sPeak = roundNum(motion.scaleAxis?.roundTrip?.outbound.prepared.endValue ?? 1, 3);
+    const sEnd = roundNum(motion.scaleAxis?.roundTrip?.returnLeg.prepared.endValue ?? sStart, 3);
+    const oStart = motion.opacityAxis?.roundTrip
+      ? roundNum(Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.outbound.prepared.startValue)), 3)
+      : 1;
+    const oPeak = motion.opacityAxis?.roundTrip
+      ? roundNum(Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.outbound.prepared.endValue)), 3)
+      : 1;
+    const oEnd = motion.opacityAxis?.roundTrip
+      ? roundNum(Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.returnLeg.prepared.endValue)), 3)
+      : oStart;
+
+    const seq = (start: number, peak: number, end: number) =>
+      hasHold ? `[${start}, ${peak}, ${peak}, ${end}]` : `[${start}, ${peak}, ${end}]`;
+    const initFields: string[] = [];
+    const animFields: string[] = [];
+    if (motion.xAxis) {
+      initFields.push('x: 0');
+      animFields.push(`x: ${seq(0, dxPeak, dxEnd)}`);
+    }
+    if (motion.yAxis) {
+      initFields.push('y: 0');
+      animFields.push(`y: ${seq(0, dyPeak, dyEnd)}`);
+    }
+    if (motion.scaleAxis) {
+      initFields.push(`scale: ${sStart}`);
+      animFields.push(`scale: ${seq(sStart, sPeak, sEnd)}`);
+    }
+    if (motion.opacityAxis) {
+      initFields.push(`opacity: ${oStart}`);
+      animFields.push(`opacity: ${seq(oStart, oPeak, oEnd)}`);
+    }
+
+    const code = [
+      `import { motion } from "motion/react";`,
+      ``,
+      `// Round-trip motion (A -> B -> A) split at turning frame ${rt.turningFrameIndex + 1}`,
+      `// Recording scale: ${recScale}x · Slow-motion factor: ${slowMo}x`,
+      `<motion.div`,
+      `  initial={{ ${initFields.join(', ')} }}`,
+      `  animate={{ ${animFields.join(', ')} }}`,
+      `  transition={{ duration: ${roundNum(totalSec, 3)}, times: [${times.join(', ')}], ease: ${easeArr} }}`,
+      `/>`,
+    ].join('\n');
+
+    return {
+      code,
+      preview: {
+        label: `Round-trip Motion (${selectedChoice})`,
+        isKeyframeLinear: true,
+        distanceXCssPx: dxPeak,
+        distanceYCssPx: dyPeak,
+        scaleFrom: sStart,
+        scaleTo: sPeak,
+        opacityFrom: oStart,
+        opacityTo: oPeak,
+        transition: { duration: roundNum(totalSec, 3), ease: 'linear', times },
+        xTransition: null,
+        yTransition: null,
+        keyframeProgressStops: hasHold ? [0, 1, 1, 0] : [0, 1, 0],
+        keyframeOffsets: times,
       },
     };
   }

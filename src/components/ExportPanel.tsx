@@ -41,7 +41,7 @@ interface ExportPanelProps {
   readonly metadata: ClipMetadata;
   readonly trackingResult: TrackingResult;
   readonly motionFit: MotionFitResult;
-  readonly activeAxis: AxisFitResult;
+  readonly activeAxis: AxisFitResult | null;
   readonly selectedChoice: FitChoice;
   readonly settings: CssExportSettings;
   readonly groundTruth: GroundTruthManifest | null;
@@ -124,14 +124,14 @@ export function ExportPanel({
 
   const benchmark = useMemo(
     () =>
-      groundTruth
+      groundTruth && activeAxis
         ? computeFitBenchmark(activeAxis, selectedChoice, groundTruth, medianFrameGapMs)
         : null,
     [activeAxis, groundTruth, medianFrameGapMs, selectedChoice],
   );
 
   useEffect(() => {
-    if (format !== 'css' && format !== 'json') {
+    if (!activeAxis || (format !== 'css' && format !== 'json')) {
       animationRef.current?.cancel();
       return;
     }
@@ -146,25 +146,42 @@ export function ExportPanel({
       p.distanceYCssPx !== 0 && p.distanceXCssPx === 0 ? (p.distanceYCssPx > 0 ? 10 : -10) : 0;
 
     try {
-      animationRef.current = el.animate(
-        [
+      if (p.keyframes && p.keyframes.length >= 2) {
+        animationRef.current = el.animate(
+          p.keyframes.map((kf) => ({
+            offset: kf.offset,
+            translate: kf.translate,
+            scale: kf.scale,
+            opacity: kf.opacity,
+            ...(kf.easing ? { easing: kf.easing } : {}),
+          })),
           {
-            translate: '0px 0px',
-            scale: String(p.scaleFrom),
-            opacity: p.opacityFrom,
+            duration: Math.max(80, p.durationMs),
+            easing: 'linear',
+            fill: 'forwards',
           },
+        );
+      } else {
+        animationRef.current = el.animate(
+          [
+            {
+              translate: '0px 0px',
+              scale: String(p.scaleFrom),
+              opacity: p.opacityFrom,
+            },
+            {
+              translate: `${travelX}px ${travelY}px`,
+              scale: String(p.scaleTo),
+              opacity: p.opacityTo,
+            },
+          ],
           {
-            translate: `${travelX}px ${travelY}px`,
-            scale: String(p.scaleTo),
-            opacity: p.opacityTo,
+            duration: Math.max(80, p.durationMs),
+            easing: p.easing,
+            fill: 'forwards',
           },
-        ],
-        {
-          duration: Math.max(80, p.durationMs),
-          easing: p.easing,
-          fill: 'forwards',
-        },
-      );
+        );
+      }
     } catch {
       animationRef.current = null;
     }
@@ -172,7 +189,7 @@ export function ExportPanel({
     return () => {
       animationRef.current?.cancel();
     };
-  }, [cssExport.preview, format, replayCount]);
+  }, [activeAxis, cssExport.preview, format, replayCount]);
 
   useEffect(() => {
     setCopied(false);
@@ -220,6 +237,54 @@ export function ExportPanel({
     trackingResult,
   ]);
 
+  // Never leave the export panel silently empty when no code can be generated reliably.
+  if (!activeAxis || motionFit.mode === 'unreliable' || motionFit.mode === 'none') {
+    const isUnreliable = motionFit.mode === 'unreliable';
+    const explanation = isUnreliable
+      ? motionFit.unreliableReason ??
+        'Tracking lost the element on too many frames and only saw tiny jitter, so code export is hidden.'
+      : 'No movement, resizing, or fade change beyond tracking noise was detected across the clip.';
+
+    return (
+      <section className="rail-section" aria-label="Code export unavailable">
+        <div className="rail-header">
+          <div className="step-badge-title">
+            <span className="step-circle">3</span>
+            <h2 className="inspector-title">Copy your code</h2>
+          </div>
+          <span
+            className="timing-badge"
+            data-vfr={isUnreliable ? 'true' : 'false'}
+            data-testid="export-hidden-badge"
+          >
+            {isUnreliable ? 'Hidden' : 'No motion'}
+          </span>
+        </div>
+
+        <div
+          className={isUnreliable ? 'warn-callout-box' : 'accuracy-block'}
+          role="note"
+          data-testid="export-hidden-reason"
+        >
+          <p className={isUnreliable ? 'warn-callout-title' : 'accuracy-title'}>
+            {isUnreliable ? 'Code hidden — tracking unreliable' : 'No exportable motion found'}
+          </p>
+          <p className={isUnreliable ? 'warn-callout-body' : 'tracking-subnote'}>{explanation}</p>
+        </div>
+
+        {motionFit.notes.filter((n) => n !== explanation).length > 0 ? (
+          <ul className="fit-notes-list">
+            {motionFit.notes
+              .filter((n) => n !== explanation)
+              .map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+          </ul>
+        ) : null}
+      </section>
+    );
+  }
+
   const { bezier, spring, linear, recommendation, recommendationReason } = activeAxis;
   const activeTabLabel = EXPORT_TABS.find((t) => t.id === format)?.label ?? 'CSS';
   const measuredAxesLabel = [
@@ -239,6 +304,11 @@ export function ExportPanel({
           <h2 className="inspector-title">Copy your code</h2>
         </div>
         <div className="export-header-badges">
+          {motionFit.mode === 'round-trip' ? (
+            <span className="timing-badge" data-testid="round-trip-badge">
+              Round-trip
+            </span>
+          ) : null}
           {motionFit.isPartial ? (
             <span className="timing-badge" data-vfr="true" data-testid="partial-export-badge">
               Partial

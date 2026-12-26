@@ -69,7 +69,13 @@ export default function MotionPreviewPuck({ spec, replayKey }: MotionPreviewPuck
           x: toMotionTransition(spec.xTransition),
           y: toMotionTransition(spec.yTransition),
         }
-      : toMotionTransition(spec.transition);
+      : spec.keyframeOffsets && spec.keyframeOffsets.length >= 2 && 'duration' in spec.transition
+        ? {
+            duration: Math.max(0.08, spec.transition.duration),
+            ease: 'linear',
+            times: [...spec.keyframeOffsets],
+          }
+        : toMotionTransition(spec.transition);
 
   return (
     <motion.div

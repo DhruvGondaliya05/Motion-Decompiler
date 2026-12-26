@@ -113,6 +113,23 @@ export function buildGsapExport(
   const recScale = settings.recordingScale;
   const slowMo = settings.slowMoFactor;
 
+  if (motion.mode === 'unreliable') {
+    return {
+      code: `// ${motion.unreliableReason ?? 'Tracking was too unreliable to export code.'}`,
+      preview: {
+        label: 'No reliable export',
+        svgPath: 'M0,0 L1,1',
+        durationSec: 0.3,
+        distanceXCssPx: 0,
+        distanceYCssPx: 0,
+        scaleFrom: 1,
+        scaleTo: 1,
+        opacityFrom: 1,
+        opacityTo: 1,
+      },
+    };
+  }
+
   if (motion.mode === 'none' || !motion.primary) {
     return {
       code: '// No measurable motion detected yet.',
@@ -126,6 +143,79 @@ export function buildGsapExport(
         scaleTo: 1,
         opacityFrom: 1,
         opacityTo: 1,
+      },
+    };
+  }
+
+  if (motion.mode === 'round-trip' && motion.primary.roundTrip) {
+    const rt = motion.primary.roundTrip;
+    const outTiming = resolveGsapTiming(rt.outbound, selectedChoice, slowMo);
+    const retTiming = resolveGsapTiming(rt.returnLeg, selectedChoice, slowMo);
+    const holdSec = rt.holdDurationSec / slowMo;
+
+    const dxPeak = (motion.xAxis?.roundTrip?.outbound.prepared.distancePx ?? 0) / recScale;
+    const dyPeak = (motion.yAxis?.roundTrip?.outbound.prepared.distancePx ?? 0) / recScale;
+    const dxEnd = motion.xAxis?.roundTrip
+      ? (motion.xAxis.roundTrip.returnLeg.prepared.endValue -
+          motion.xAxis.roundTrip.outbound.prepared.startValue) /
+        recScale
+      : 0;
+    const dyEnd = motion.yAxis?.roundTrip
+      ? (motion.yAxis.roundTrip.returnLeg.prepared.endValue -
+          motion.yAxis.roundTrip.outbound.prepared.startValue) /
+        recScale
+      : 0;
+    const sStart = motion.scaleAxis?.roundTrip?.outbound.prepared.startValue ?? 1;
+    const sPeak = motion.scaleAxis?.roundTrip?.outbound.prepared.endValue ?? 1;
+    const sEnd = motion.scaleAxis?.roundTrip?.returnLeg.prepared.endValue ?? sStart;
+    const oStart = motion.opacityAxis?.roundTrip
+      ? Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.outbound.prepared.startValue))
+      : 1;
+    const oPeak = motion.opacityAxis?.roundTrip
+      ? Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.outbound.prepared.endValue))
+      : 1;
+    const oEnd = motion.opacityAxis?.roundTrip
+      ? Math.max(0, Math.min(1, motion.opacityAxis.roundTrip.returnLeg.prepared.endValue))
+      : oStart;
+
+    const props = (dx: number, dy: number, s: number, o: number): string => {
+      const list: string[] = [];
+      if (motion.xAxis) list.push(`x: ${round(dx, 1)}`);
+      if (motion.yAxis) list.push(`y: ${round(dy, 1)}`);
+      if (motion.scaleAxis) list.push(`scale: ${round(s, 3)}`);
+      if (motion.opacityAxis) list.push(`opacity: ${round(o, 3)}`);
+      return list.join(', ');
+    };
+
+    const delayPart = holdSec > 0.025 ? `, ">+=${round(holdSec, 3)}"` : '';
+    const code = [
+      `import { gsap } from "gsap";`,
+      `import { CustomEase } from "gsap/CustomEase";`,
+      ``,
+      `gsap.registerPlugin(CustomEase);`,
+      ``,
+      `// Round-trip motion (A -> B -> A) split at turning frame ${rt.turningFrameIndex + 1}`,
+      `// Recording scale: ${recScale}x · Slow-motion factor: ${slowMo}x`,
+      `CustomEase.create("decompiledOut", "${outTiming.svgPath}");`,
+      `CustomEase.create("decompiledReturn", "${retTiming.svgPath}");`,
+      ``,
+      `const tl = gsap.timeline();`,
+      `tl.fromTo(".motion-element", { ${props(0, 0, sStart, oStart)} }, { ${props(dxPeak, dyPeak, sPeak, oPeak)}, duration: ${round(outTiming.durationSec, 3)}, ease: "decompiledOut" });`,
+      `tl.to(".motion-element", { ${props(dxEnd, dyEnd, sEnd, oEnd)}, duration: ${round(retTiming.durationSec, 3)}, ease: "decompiledReturn" }${delayPart});`,
+    ].join('\n');
+
+    return {
+      code,
+      preview: {
+        label: `Round-trip GSAP (${selectedChoice})`,
+        svgPath: outTiming.svgPath,
+        durationSec: Math.max(0.05, outTiming.durationSec),
+        distanceXCssPx: dxPeak,
+        distanceYCssPx: dyPeak,
+        scaleFrom: sStart,
+        scaleTo: sPeak,
+        opacityFrom: oStart,
+        opacityTo: oPeak,
       },
     };
   }

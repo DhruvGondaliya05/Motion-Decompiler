@@ -5,12 +5,16 @@ import { evaluateLinearStops, formatCssLinearEasing, simplifyToLinearStops } fro
 import { prepareAxisSignal } from './signalPrep';
 import type {
   AxisFitResult,
+  AxisName,
   BezierFit,
   FitChoice,
+  FitMotionOptions,
   FitResidual,
   LinearFit,
   MotionFitResult,
   PreparedAxis,
+  RoundTripAxisFit,
+  RoundTripSummary,
   SpringFit,
 } from './types';
 
@@ -443,7 +447,17 @@ function maybeRecoverHiddenFadeStart(
   };
 }
 
-function evaluateChoiceAt(axisFit: AxisFitResult, choice: FitChoice, timestamp: number): number {
+function getLegWindow(axisFit: AxisFitResult, choice: FitChoice): { t0Sec: number; durationSec: number } {
+  if (choice === 'bezier') {
+    return { t0Sec: axisFit.bezier.t0Sec, durationSec: axisFit.bezier.durationSec };
+  }
+  if (choice === 'spring') {
+    return { t0Sec: axisFit.spring.t0Sec, durationSec: axisFit.spring.settleDurationSec };
+  }
+  return { t0Sec: axisFit.linear.t0Sec, durationSec: axisFit.linear.durationSec };
+}
+
+function evaluateSingleLegAt(axisFit: AxisFitResult, choice: FitChoice, timestamp: number): number {
   switch (choice) {
     case 'bezier':
       return evaluateCubicBezier(
@@ -469,6 +483,24 @@ function evaluateChoiceAt(axisFit: AxisFitResult, choice: FitChoice, timestamp: 
   }
 }
 
+function evaluateChoiceAt(axisFit: AxisFitResult, choice: FitChoice, timestamp: number): number {
+  const rt = axisFit.roundTrip;
+  if (!rt) {
+    return evaluateSingleLegAt(axisFit, choice, timestamp);
+  }
+  const baseStart = rt.outbound.prepared.startValue;
+  const baseSpan = rt.outbound.prepared.distancePx;
+  if (Math.abs(baseSpan) < 1e-6) {
+    return 0;
+  }
+  if (timestamp <= rt.splitTimestampSec) {
+    return evaluateSingleLegAt(rt.outbound, choice, timestamp);
+  }
+  const retP = evaluateSingleLegAt(rt.returnLeg, choice, timestamp);
+  const retVal = rt.returnLeg.prepared.startValue + retP * rt.returnLeg.prepared.distancePx;
+  return (retVal - baseStart) / baseSpan;
+}
+
 export function evaluateAxisFit(
   axisFit: AxisFitResult,
   choice: FitChoice,
@@ -477,27 +509,322 @@ export function evaluateAxisFit(
   return evaluateChoiceAt(axisFit, choice, timestamp);
 }
 
+function getUsableAxisPoints(
+  trackedPoints: readonly TrackedPoint[],
+  axis: AxisName,
+): { point: TrackedPoint; value: number }[] {
+  return trackedPoints
+    .filter((pt) => {
+      if (!Number.isFinite(pt.timestamp) || pt.status === 'low-confidence') return false;
+      if (axis === 'opacity') return pt.opacity !== null && Number.isFinite(pt.opacity);
+      return pt.status !== 'low-opacity';
+    })
+    .slice()
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .map((pt) => ({
+      point: pt,
+      value:
+        axis === 'x'
+          ? pt.x
+          : axis === 'y'
+            ? pt.y
+            : axis === 'scale'
+              ? pt.scale
+              : pt.opacity ?? 0,
+    }));
+}
+
+function assessUnreliableReason(
+  trackedPoints: readonly TrackedPoint[],
+  preps: readonly PreparedAxis[],
+  options?: FitMotionOptions,
+): string | null {
+  if (trackedPoints.length < 4) return null;
+  if (preps.some((p) => p.endNotVisible || p.startNotVisible)) return null;
+
+  const invisibleSet = new Set(
+    options?.emptyFrameIndex === null || options?.emptyFrameIndex === undefined
+      ? (options?.invisibleCandidateFrameIndices ?? [])
+      : [],
+  );
+  const nonInvisibleLowConf = trackedPoints.filter(
+    (p) => p.status === 'low-confidence' && !invisibleSet.has(p.frameIndex),
+  );
+  const lowConfRatio = nonInvisibleLowConf.length / Math.max(1, trackedPoints.length);
+  if (nonInvisibleLowConf.length < 4 || lowConfRatio < 0.2) {
+    return null;
+  }
+
+  const getExcursion = (axis: AxisName): number => {
+    const items = getUsableAxisPoints(trackedPoints, axis);
+    if (items.length < 2) return 0;
+    let minV = items[0]!.value;
+    let maxV = items[0]!.value;
+    for (const item of items) {
+      if (item.value < minV) minV = item.value;
+      if (item.value > maxV) maxV = item.value;
+    }
+    return maxV - minV;
+  };
+
+  const posExcursion = Math.hypot(getExcursion('x'), getExcursion('y'));
+  const scaleExcursion = getExcursion('scale');
+  const opacityExcursion = getExcursion('opacity');
+  const refSpan = options?.refBox ? Math.max(options.refBox.width, options.refBox.height) : 100;
+  const minTravelPx = Math.max(24, refSpan * 0.25);
+
+  const isTinyTravel =
+    posExcursion < minTravelPx && scaleExcursion < 0.08 && opacityExcursion < 0.15;
+  if (!isTinyTravel) {
+    return null;
+  }
+
+  const pct = Math.round(lowConfRatio * 100);
+  const scaleHint = options?.trackScale
+    ? ' Redraw a tighter box around a sharp edge, or check if the item rotates or changes shape.'
+    : ' If the element resizes, turn on “Track scale (0.2×–3×)” under Optional and track again. If it rotates or changes shape, version 1 does not support that yet.';
+
+  return `Tracking lost the element on ${nonInvisibleLowConf.length} of ${trackedPoints.length} frames (${pct}%) and the remaining measured shift is only ${posExcursion.toFixed(1)} px — too small and unreliable to export.${scaleHint}`;
+}
+
+function findRoundTripSplit(
+  trackedPoints: readonly TrackedPoint[],
+  prep: PreparedAxis,
+): {
+  turningFrameIndex: number;
+  turningTimestampSec: number;
+  splitTimestampSec: number;
+} | null {
+  const items = getUsableAxisPoints(trackedPoints, prep.axis);
+  if (items.length < 6) return null;
+
+  let turnIdx = 0;
+  let maxDelta = -1;
+  let minVal = items[0]!.value;
+  let maxVal = items[0]!.value;
+  for (let i = 0; i < items.length; i += 1) {
+    const v = items[i]!.value;
+    if (v < minVal) minVal = v;
+    if (v > maxVal) maxVal = v;
+    const d = Math.abs(v - prep.startValue);
+    if (d > maxDelta) {
+      maxDelta = d;
+      turnIdx = i;
+    }
+  }
+
+  const excursion = maxVal - minVal;
+  const turnVal = items[turnIdx]!.value;
+  const plateauTol = Math.max(prep.noiseStdDev * 4, excursion * 0.025);
+  let startP = turnIdx;
+  while (startP > 0 && Math.abs(items[startP - 1]!.value - turnVal) <= plateauTol) {
+    startP -= 1;
+  }
+  let endP = turnIdx;
+  while (endP < items.length - 1 && Math.abs(items[endP + 1]!.value - turnVal) <= plateauTol) {
+    endP += 1;
+  }
+  const midIdx = Math.max(2, Math.min(items.length - 3, Math.floor((startP + endP) / 2)));
+
+  return {
+    turningFrameIndex: items[turnIdx]!.point.frameIndex,
+    turningTimestampSec: items[turnIdx]!.point.timestamp,
+    splitTimestampSec: items[midIdx]!.point.timestamp,
+  };
+}
+
+function fitRoundTripAxis(
+  trackedPoints: readonly TrackedPoint[],
+  axis: AxisName,
+  split: {
+    turningFrameIndex: number;
+    turningTimestampSec: number;
+    splitTimestampSec: number;
+  },
+): AxisFitResult | null {
+  const allSorted = trackedPoints
+    .filter((pt) => Number.isFinite(pt.timestamp))
+    .slice()
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const leg1Points = allSorted.filter((pt) => pt.timestamp <= split.splitTimestampSec + 1e-6);
+  const leg2Points = allSorted.filter((pt) => pt.timestamp >= split.splitTimestampSec - 1e-6);
+  if (leg1Points.length < 3 || leg2Points.length < 3) return null;
+
+  const prep1 = prepareAxisSignal(leg1Points, axis);
+  const prep2 = prepareAxisSignal(leg2Points, axis);
+  if (!prep1.hasMotion && !prep2.hasMotion) return null;
+  if (!prep1.hasMotion || !prep2.hasMotion) return null;
+
+  const outbound = fitPreparedAxis(prep1);
+  const returnLeg = fitPreparedAxis(prep2);
+
+  const outWin = getLegWindow(outbound, outbound.recommendation);
+  const retWin = getLegWindow(returnLeg, returnLeg.recommendation);
+  const rawHold = retWin.t0Sec - (outWin.t0Sec + outWin.durationSec);
+  const holdDurationSec = rawHold > 0.025 ? rawHold : 0;
+
+  const roundTrip: RoundTripAxisFit = {
+    outbound,
+    returnLeg,
+    splitTimestampSec: split.splitTimestampSec,
+    turningFrameIndex: split.turningFrameIndex,
+    holdDurationSec,
+  };
+
+  const fullUsable = getUsableAxisPoints(trackedPoints, axis);
+  const baseStart = outbound.prepared.startValue;
+  const baseSpan = outbound.prepared.distancePx;
+  const fullPoints = fullUsable.map(({ point, value }) => ({
+    frameIndex: point.frameIndex,
+    timestamp: point.timestamp,
+    value,
+    progress: Math.abs(baseSpan) > 1e-6 ? (value - baseStart) / baseSpan : 0,
+    isRepeatDropped: false,
+  }));
+
+  const fullPrepared: PreparedAxis = {
+    ...outbound.prepared,
+    isRoundTrip: true,
+    hasMotion: true,
+    points: fullPoints,
+    fitPoints: fullPoints,
+    settleSec: returnLeg.prepared.settleSec,
+    activeSpanSec: Math.max(0.05, returnLeg.prepared.settleSec - outbound.prepared.firstMoveSec),
+  };
+
+  const evalRT = (choice: FitChoice, ts: number): number => {
+    if (Math.abs(baseSpan) < 1e-6) return 0;
+    if (ts <= split.splitTimestampSec) {
+      return evaluateSingleLegAt(outbound, choice, ts);
+    }
+    const retP = evaluateSingleLegAt(returnLeg, choice, ts);
+    const retVal = returnLeg.prepared.startValue + retP * returnLeg.prepared.distancePx;
+    return (retVal - baseStart) / baseSpan;
+  };
+
+  const bezStats = computeResiduals(fullPrepared, (ts) => evalRT('bezier', ts));
+  const sprStats = computeResiduals(fullPrepared, (ts) => evalRT('spring', ts));
+  const linStats = computeResiduals(fullPrepared, (ts) => evalRT('linear', ts));
+
+  return {
+    axis,
+    prepared: fullPrepared,
+    bezier: { ...outbound.bezier, ...bezStats },
+    spring: { ...outbound.spring, ...sprStats },
+    linear: { ...outbound.linear, ...linStats },
+    recommendation: outbound.recommendation,
+    recommendationReason:
+      'Detected round-trip motion (A → B → A). Split at the turning point so both outbound and return legs export as multi-step keyframes.',
+    roundTrip,
+  };
+}
+
 /**
- * Fits tracked X and Y axes and checks whether diagonal motion shares one curve
- * or needs two separate nested wrappers (SPEC.md section 4.9).
+ * Fits tracked X, Y, scale, and opacity axes.
+ * - Guards against fake small motion when many frames are low-confidence (rotation / scale off).
+ * - Splits round-trip A → B → A motion at the turning point into multi-step keyframes.
+ * - Checks whether diagonal motion shares one curve or needs two nested wrappers (SPEC.md section 4.9).
  */
-export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): MotionFitResult {
+export function fitTrackedMotion(
+  trackedPoints: readonly TrackedPoint[],
+  options?: FitMotionOptions,
+): MotionFitResult {
   const prepX = prepareAxisSignal(trackedPoints, 'x');
   const prepY = prepareAxisSignal(trackedPoints, 'y');
   const prepScale = prepareAxisSignal(trackedPoints, 'scale');
   const prepOpacity = prepareAxisSignal(trackedPoints, 'opacity');
+  const preps = [prepX, prepY, prepScale, prepOpacity];
   const notes: string[] = [];
 
-  if (prepX.isRoundTrip || prepY.isRoundTrip) {
+  const unreliableReason = assessUnreliableReason(trackedPoints, preps, options);
+  if (unreliableReason) {
+    return {
+      mode: 'unreliable',
+      primary: null,
+      xAxis: null,
+      yAxis: null,
+      scaleAxis: null,
+      opacityAxis: null,
+      combinedCurveDiffPct: null,
+      isPartial: false,
+      endNotVisible: false,
+      startNotVisible: false,
+      partialReason: null,
+      roundTrip: null,
+      unreliableReason,
+      notes: [unreliableReason],
+    };
+  }
+
+  const anyRoundTrip = preps.some((p) => p.isRoundTrip);
+  const anyOneWayMotion = preps.some((p) => p.hasMotion);
+
+  if (anyRoundTrip && !anyOneWayMotion) {
+    const driverPrep = prepX.isRoundTrip
+      ? prepX
+      : prepY.isRoundTrip
+        ? prepY
+        : prepScale.isRoundTrip
+          ? prepScale
+          : prepOpacity;
+    const split = findRoundTripSplit(trackedPoints, driverPrep);
+    if (split) {
+      const rtX = prepX.isRoundTrip ? fitRoundTripAxis(trackedPoints, 'x', split) : null;
+      const rtY = prepY.isRoundTrip ? fitRoundTripAxis(trackedPoints, 'y', split) : null;
+      const rtScale = prepScale.isRoundTrip ? fitRoundTripAxis(trackedPoints, 'scale', split) : null;
+      const rtOpacity = prepOpacity.isRoundTrip
+        ? fitRoundTripAxis(trackedPoints, 'opacity', split)
+        : null;
+      const primaryRT = rtX ?? rtY ?? rtScale ?? rtOpacity;
+      if (primaryRT && primaryRT.roundTrip) {
+        const outWin = getLegWindow(primaryRT.roundTrip.outbound, primaryRT.roundTrip.outbound.recommendation);
+        const retWin = getLegWindow(primaryRT.roundTrip.returnLeg, primaryRT.roundTrip.returnLeg.recommendation);
+        const summary: RoundTripSummary = {
+          turningFrameIndex: split.turningFrameIndex,
+          turningTimestampSec: split.turningTimestampSec,
+          splitTimestampSec: split.splitTimestampSec,
+          outboundT0Sec: outWin.t0Sec,
+          outboundDurationSec: outWin.durationSec,
+          holdDurationSec: primaryRT.roundTrip.holdDurationSec,
+          returnT0Sec: retWin.t0Sec,
+          returnDurationSec: retWin.durationSec,
+          outboundRecommendation: primaryRT.roundTrip.outbound.recommendation,
+          returnRecommendation: primaryRT.roundTrip.returnLeg.recommendation,
+        };
+        const holdNote =
+          summary.holdDurationSec > 0.025
+            ? `, holding ~${Math.round(summary.holdDurationSec * 1000)} ms`
+            : '';
+        notes.push(
+          `Detected round-trip motion (A → B → A): split at frame ${split.turningFrameIndex + 1} (${Math.round(split.turningTimestampSec * 1000)} ms)${holdNote} and exported multi-step keyframes.`,
+        );
+        return {
+          mode: 'round-trip',
+          primary: primaryRT,
+          xAxis: rtX,
+          yAxis: rtY,
+          scaleAxis: rtScale,
+          opacityAxis: rtOpacity,
+          combinedCurveDiffPct: null,
+          isPartial: false,
+          endNotVisible: false,
+          startNotVisible: false,
+          partialReason: null,
+          roundTrip: summary,
+          unreliableReason: null,
+          notes,
+        };
+      }
+    }
+  }
+
+  if (anyRoundTrip) {
     notes.push(
-      'This element returns close to where it started (loop or shake). Version 1 expects a one-way transition from A to B.',
+      'One axis returned close to its start point while another moved one-way. Inspect the curve graph closely.',
     );
   }
 
-  const anyMotion =
-    prepX.hasMotion || prepY.hasMotion || prepScale.hasMotion || prepOpacity.hasMotion;
-
-  if (!anyMotion) {
+  if (!anyOneWayMotion) {
     return {
       mode: 'none',
       primary: null,
@@ -510,6 +837,8 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
       endNotVisible: false,
       startNotVisible: false,
       partialReason: null,
+      roundTrip: null,
+      unreliableReason: null,
       notes: [
         ...notes,
         'No movement, scale, or opacity change beyond tracking noise was detected.',
@@ -612,6 +941,8 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
     endNotVisible,
     startNotVisible,
     partialReason,
+    roundTrip: null,
+    unreliableReason: null,
     notes,
   };
 }

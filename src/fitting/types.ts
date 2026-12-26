@@ -1,4 +1,5 @@
 import type { CurveSpec } from '../lab/types';
+import type { BoxRect } from '../tracking/types';
 
 export type AxisName = 'x' | 'y' | 'scale' | 'opacity';
 
@@ -105,6 +106,34 @@ export interface LinearFit {
 
 export type FitChoice = 'bezier' | 'spring' | 'linear';
 
+export interface RoundTripAxisFit {
+  readonly outbound: AxisFitResult;
+  readonly returnLeg: AxisFitResult;
+  readonly splitTimestampSec: number;
+  readonly turningFrameIndex: number;
+  readonly holdDurationSec: number;
+}
+
+export interface RoundTripSummary {
+  readonly turningFrameIndex: number;
+  readonly turningTimestampSec: number;
+  readonly splitTimestampSec: number;
+  readonly outboundT0Sec: number;
+  readonly outboundDurationSec: number;
+  readonly holdDurationSec: number;
+  readonly returnT0Sec: number;
+  readonly returnDurationSec: number;
+  readonly outboundRecommendation: FitChoice;
+  readonly returnRecommendation: FitChoice;
+}
+
+export interface FitMotionOptions {
+  readonly refBox?: BoxRect | null;
+  readonly trackScale?: boolean;
+  readonly emptyFrameIndex?: number | null;
+  readonly invisibleCandidateFrameIndices?: readonly number[];
+}
+
 export interface AxisFitResult {
   readonly axis: AxisName;
   readonly prepared: PreparedAxis;
@@ -113,10 +142,11 @@ export interface AxisFitResult {
   readonly linear: LinearFit;
   readonly recommendation: FitChoice;
   readonly recommendationReason: string;
+  readonly roundTrip?: RoundTripAxisFit;
 }
 
 export interface MotionFitResult {
-  readonly mode: 'none' | 'single' | 'separate-xy';
+  readonly mode: 'none' | 'unreliable' | 'single' | 'separate-xy' | 'round-trip';
   readonly primary: AxisFitResult | null;
   readonly xAxis: AxisFitResult | null;
   readonly yAxis: AxisFitResult | null;
@@ -127,6 +157,8 @@ export interface MotionFitResult {
   readonly endNotVisible: boolean;
   readonly startNotVisible: boolean;
   readonly partialReason: string | null;
+  readonly roundTrip: RoundTripSummary | null;
+  readonly unreliableReason: string | null;
   readonly notes: readonly string[];
 }
 
@@ -153,6 +185,14 @@ export interface CssExportSettings {
   readonly slowMoFactor: 1 | 2 | 4;
 }
 
+export interface CssPreviewKeyframe {
+  readonly offset: number;
+  readonly translate: string;
+  readonly scale: string;
+  readonly opacity: number;
+  readonly easing?: string;
+}
+
 export interface PreviewAnimationSpec {
   readonly label: string;
   readonly distanceXCssPx: number;
@@ -163,6 +203,7 @@ export interface PreviewAnimationSpec {
   readonly opacityTo: number;
   readonly durationMs: number;
   readonly easing: string;
+  readonly keyframes?: readonly CssPreviewKeyframe[];
 }
 
 export interface CssExportResult {
