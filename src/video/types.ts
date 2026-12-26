@@ -1,3 +1,8 @@
+import type {
+  TrackPositionRequestParams,
+  TrackingResult,
+} from '../tracking/types';
+
 export type RotationDegrees = 0 | 90 | 180 | 270;
 
 export interface FrameEntry {
@@ -63,13 +68,19 @@ export interface LoadedClipData {
 export type WorkerRequest =
   | { readonly type: 'load'; readonly requestId: number; readonly file: File }
   | { readonly type: 'request-frame'; readonly requestId: number; readonly frameIndex: number }
+  | {
+      readonly type: 'track-position';
+      readonly requestId: number;
+      readonly params: TrackPositionRequestParams;
+    }
+  | { readonly type: 'cancel-tracking' }
   | { readonly type: 'dispose'; readonly requestId: number };
 
 export type WorkerResponse =
   | {
       readonly type: 'progress';
       readonly requestId: number;
-      readonly stage: 'reading' | 'indexing' | 'thumbnails';
+      readonly stage: 'reading' | 'indexing' | 'thumbnails' | 'tracking';
       readonly fraction: number;
       readonly detail: string;
     }
@@ -86,6 +97,11 @@ export type WorkerResponse =
       readonly width: number;
       readonly height: number;
       readonly bitmap: ImageBitmap;
+    }
+  | {
+      readonly type: 'tracked';
+      readonly requestId: number;
+      readonly result: TrackingResult;
     }
   | {
       readonly type: 'disposed';

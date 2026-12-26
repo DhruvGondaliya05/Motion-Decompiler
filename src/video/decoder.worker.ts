@@ -6,8 +6,35 @@ import {
   QTFF,
   VideoSampleSink,
   WEBM,
+  type VideoSample,
 } from 'mediabunny';
-import { analyzeFrameTiming, buildFrameEntries, chooseFilmstripIndices } from './frameTiming';
+import { summarizeTrackingResult } from '../tracking/errorMetrics';
+import {
+  buildBackgroundMask,
+  buildTemplatePyramid,
+  clampBoxToFrame,
+  extractTemplatePatch,
+  measurePatchDetail,
+  rgbaToRgbFrame,
+  type RgbFrame,
+} from '../tracking/image';
+import {
+  DEFAULT_TRACKING_CONFIG,
+  type TrackPositionRequestParams,
+  type TrackedPoint,
+} from '../tracking/types';
+import {
+  classifyTrackStatus,
+  findAnchorMap,
+  predictNextCenter,
+  trackElementInFrame,
+} from '../tracking/zncc';
+import {
+  analyzeFrameTiming,
+  buildFrameEntries,
+  chooseFilmstripIndices,
+  findNearestFrameIndex,
+} from './frameTiming';
 import type {
   ClipMetadata,
   FilmstripThumbnail,
@@ -23,6 +50,7 @@ import {
 
 const MAX_THUMBNAILS = 24;
 const THUMBNAIL_MAX_HEIGHT = 96;
+const MAX_BACKWARD_CHUNK_BYTES = 40 * 1024 * 1024;
 
 interface WorkerScopeLike {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -36,7 +64,8 @@ let activeSink: VideoSampleSink | null = null;
 let activeFrames: FrameEntry[] = [];
 let latestLoadId = 0;
 let latestFrameRequestId = 0;
-let frameDecodeQueue: Promise<void> = Promise.resolve();
+let latestTrackRequestId = 0;
+let decodeQueue: Promise<void> = Promise.resolve();
 
 function disposeActiveInput(): void {
   activeSink = null;
@@ -77,8 +106,26 @@ async function createThumbnailBlob(
   throw new Error(`Cannot create preview thumbnail (${width}x${height}) in this browser.`);
 }
 
+function extractRgbFrameFromSample(
+  sample: VideoSample,
+  canvas: OffscreenCanvas,
+  ctx: OffscreenCanvasRenderingContext2D,
+): RgbFrame {
+  const width = Math.max(1, Math.round(sample.displayWidth));
+  const height = Math.max(1, Math.round(sample.displayHeight));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  ctx.clearRect(0, 0, width, height);
+  sample.draw(ctx, 0, 0, width, height);
+  const rgba = ctx.getImageData(0, 0, width, height).data;
+  return rgbaToRgbFrame(rgba, width, height);
+}
+
 async function handleLoad(requestId: number, file: File): Promise<void> {
   latestLoadId = requestId;
+  latestTrackRequestId += 1;
   disposeActiveInput();
 
   if (typeof VideoDecoder === 'undefined') {
@@ -112,7 +159,8 @@ async function handleLoad(requestId: number, file: File): Promise<void> {
       post({
         type: 'error',
         requestId,
-        message: 'No video track was found in this file. Choose a video recording, not an audio-only file.',
+        message:
+          'No video track was found in this file. Choose a video recording, not an audio-only file.',
       });
       return;
     }
@@ -177,7 +225,10 @@ async function handleLoad(requestId: number, file: File): Promise<void> {
     const timing = analyzeFrameTiming(frames);
     const lastFrame = frames[frames.length - 1]!;
     const firstFrame = frames[0]!;
-    const durationSec = Math.max(trackDuration, lastFrame.timestamp + lastFrame.duration - firstFrame.timestamp);
+    const durationSec = Math.max(
+      trackDuration,
+      lastFrame.timestamp + lastFrame.duration - firstFrame.timestamp,
+    );
     const rotation = normalizeRotation(rawRotation);
     const warnings = buildClipWarnings({
       durationSec,
@@ -360,6 +411,405 @@ async function handleRequestFrame(requestId: number, frameIndex: number): Promis
   }
 }
 
+async function handleTrackPosition(
+  requestId: number,
+  params: TrackPositionRequestParams,
+): Promise<void> {
+  if (requestId !== latestTrackRequestId) {
+    return;
+  }
+  if (!activeSink || activeFrames.length === 0) {
+    post({
+      type: 'error',
+      requestId,
+      message: 'Load a video clip before tracking.',
+    });
+    return;
+  }
+
+  const startedAtMs = performance.now();
+  const sink = activeSink;
+  const frames = activeFrames;
+  const totalFrames = frames.length;
+  const config = DEFAULT_TRACKING_CONFIG;
+
+  const refFrameIndex = Math.min(totalFrames - 1, Math.max(0, params.refFrameIndex));
+  const emptyFrameIndex =
+    params.emptyFrameIndex !== null &&
+    params.emptyFrameIndex >= 0 &&
+    params.emptyFrameIndex < totalFrames &&
+    params.emptyFrameIndex !== refFrameIndex
+      ? params.emptyFrameIndex
+      : null;
+
+  const workCanvas = new OffscreenCanvas(1, 1);
+  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+  if (!workCtx) {
+    post({
+      type: 'error',
+      requestId,
+      message: 'Could not create a canvas context for tracking.',
+    });
+    return;
+  }
+
+  post({
+    type: 'progress',
+    requestId,
+    stage: 'tracking',
+    fraction: 0.02,
+    detail: 'Extracting reference box pixels…',
+  });
+
+  const refSample = await sink.getSample(frames[refFrameIndex]!.timestamp);
+  if (!refSample) {
+    post({
+      type: 'error',
+      requestId,
+      message: `Could not decode reference frame ${refFrameIndex + 1}.`,
+    });
+    return;
+  }
+
+  let refRgb: RgbFrame;
+  try {
+    refRgb = extractRgbFrameFromSample(refSample, workCanvas, workCtx);
+  } finally {
+    refSample.close();
+  }
+
+  if (requestId !== latestTrackRequestId) {
+    return;
+  }
+
+  const refBox = clampBoxToFrame(params.refBox, refRgb.width, refRgb.height);
+  let mask: Uint8Array | null = null;
+  let maskKeptFraction: number | null = null;
+
+  if (emptyFrameIndex !== null) {
+    const emptySample = await sink.getSample(frames[emptyFrameIndex]!.timestamp);
+    if (!emptySample) {
+      post({
+        type: 'error',
+        requestId,
+        message: `Could not decode empty background frame ${emptyFrameIndex + 1}.`,
+      });
+      return;
+    }
+
+    let emptyRgb: RgbFrame;
+    try {
+      emptyRgb = extractRgbFrameFromSample(emptySample, workCanvas, workCtx);
+    } finally {
+      emptySample.close();
+    }
+
+    if (emptyRgb.width === refRgb.width && emptyRgb.height === refRgb.height) {
+      const maskResult = buildBackgroundMask(refRgb, emptyRgb, refBox, config.maskColorThreshold);
+      mask = maskResult.mask;
+      maskKeptFraction = maskResult.keptFraction;
+    }
+  }
+
+  const baseTemplate = extractTemplatePatch(refRgb, refBox, mask);
+  const detail = measurePatchDetail(baseTemplate, config.minPatchStdDev);
+  if (!detail.ok) {
+    post({
+      type: 'error',
+      requestId,
+      message: detail.reason ?? 'The selected box does not have enough edge detail to track.',
+    });
+    return;
+  }
+
+  const templatePyramid = buildTemplatePyramid(
+    baseTemplate,
+    config.pyramidMinDim,
+    config.maxPyramidLevel,
+  );
+  const anchorMap = findAnchorMap(params.anchors);
+
+  // Start from existing tracked points when doing a partial re-track from a manual anchor.
+  const results = new Array<TrackedPoint | undefined>(totalFrames);
+  if (params.existingPoints) {
+    for (const pt of params.existingPoints) {
+      if (pt.frameIndex >= 0 && pt.frameIndex < totalFrames) {
+        results[pt.frameIndex] = pt;
+      }
+    }
+  }
+
+  results[refFrameIndex] = {
+    frameIndex: refFrameIndex,
+    timestamp: frames[refFrameIndex]!.timestamp,
+    x: refBox.x + refBox.width / 2,
+    y: refBox.y + refBox.height / 2,
+    confidence: 1,
+    status: 'reference',
+    usedFullFrameSearch: false,
+    visibleFraction: 1,
+  };
+
+  for (const anchor of anchorMap.values()) {
+    if (anchor.frameIndex >= 0 && anchor.frameIndex < totalFrames && anchor.frameIndex !== refFrameIndex) {
+      results[anchor.frameIndex] = {
+        frameIndex: anchor.frameIndex,
+        timestamp: frames[anchor.frameIndex]!.timestamp,
+        x: anchor.x,
+        y: anchor.y,
+        confidence: 1,
+        status: 'manual',
+        usedFullFrameSearch: false,
+        visibleFraction: 1,
+      };
+    }
+  }
+
+  const startFrom =
+    params.startFromFrameIndex !== undefined
+      ? Math.min(totalFrames - 1, Math.max(0, params.startFromFrameIndex))
+      : refFrameIndex;
+
+  const trackDirection = params.direction ?? 'both';
+  let forwardRange: [number, number] | null = null;
+  let backwardRange: [number, number] | null = null;
+
+  if (trackDirection === 'both' || trackDirection === 'forward') {
+    if (startFrom < totalFrames - 1) {
+      let endIdx = totalFrames - 1;
+      if (params.startFromFrameIndex !== undefined && startFrom !== refFrameIndex) {
+        for (let i = startFrom + 1; i < totalFrames; i += 1) {
+          if (anchorMap.has(i) || i === refFrameIndex) {
+            endIdx = i - 1;
+            break;
+          }
+        }
+      }
+      if (endIdx >= startFrom + 1) {
+        forwardRange = [startFrom + 1, endIdx];
+      }
+    }
+  }
+
+  if (trackDirection === 'both' || trackDirection === 'backward') {
+    if (startFrom > 0) {
+      let stopIdx = 0;
+      if (params.startFromFrameIndex !== undefined && startFrom !== refFrameIndex) {
+        for (let i = startFrom - 1; i >= 0; i -= 1) {
+          if (anchorMap.has(i) || i === refFrameIndex) {
+            stopIdx = i + 1;
+            break;
+          }
+        }
+      }
+      if (startFrom - 1 >= stopIdx) {
+        backwardRange = [stopIdx, startFrom - 1];
+      }
+    }
+  }
+
+  const totalToProcess =
+    (forwardRange ? forwardRange[1] - forwardRange[0] + 1 : 0) +
+    (backwardRange ? backwardRange[1] - backwardRange[0] + 1 : 0);
+  let processed = 0;
+
+  const reportProgress = (frameIdx: number) => {
+    if (processed % 3 === 0 || processed === totalToProcess) {
+      const fraction =
+        totalToProcess > 0 ? 0.05 + (processed / totalToProcess) * 0.93 : 0.98;
+      post({
+        type: 'progress',
+        requestId,
+        stage: 'tracking',
+        fraction: Math.min(0.99, fraction),
+        detail: `Tracking frame ${frameIdx + 1} of ${totalFrames} (${processed}/${totalToProcess})…`,
+      });
+    }
+  };
+
+  // Forward pass: sequential decode (low constant memory, 1 frame at a time).
+  if (forwardRange) {
+    const [fStart, fEnd] = forwardRange;
+    const seed = results[startFrom];
+    const recentHistory: TrackedPoint[] = seed ? [seed] : [];
+    const seen = new Set<number>();
+
+    const startTs = Math.max(0, frames[fStart]!.timestamp - 1e-5);
+    const endTs = frames[fEnd]!.timestamp + 0.002;
+
+    for await (const sample of sink.samples(startTs, endTs)) {
+      if (requestId !== latestTrackRequestId) {
+        sample.close();
+        return;
+      }
+
+      let frameIdx = -1;
+      let rgb: RgbFrame | null = null;
+      try {
+        frameIdx = findNearestFrameIndex(frames, sample.timestamp);
+        if (frameIdx < fStart || frameIdx > fEnd || seen.has(frameIdx)) {
+          continue;
+        }
+        seen.add(frameIdx);
+
+        if (anchorMap.has(frameIdx) && results[frameIdx]) {
+          recentHistory.length = 0;
+          recentHistory.push(results[frameIdx]!);
+          processed += 1;
+          reportProgress(frameIdx);
+          continue;
+        }
+
+        rgb = extractRgbFrameFromSample(sample, workCanvas, workCtx);
+      } finally {
+        sample.close();
+      }
+
+      if (!rgb || frameIdx < 0) {
+        continue;
+      }
+
+      const pred = predictNextCenter(recentHistory, frames[frameIdx]!.timestamp);
+      const match = trackElementInFrame(rgb, templatePyramid, pred.x, pred.y, config);
+      const status = classifyTrackStatus(
+        match.score,
+        match.visibleFraction,
+        config.lowConfidenceThreshold,
+      );
+      const point: TrackedPoint = {
+        frameIndex: frameIdx,
+        timestamp: frames[frameIdx]!.timestamp,
+        x: match.centerX,
+        y: match.centerY,
+        confidence: match.score,
+        status,
+        usedFullFrameSearch: match.usedFullFrameSearch,
+        visibleFraction: match.visibleFraction,
+      };
+      results[frameIdx] = point;
+
+      if (status !== 'low-confidence') {
+        recentHistory.push(point);
+        if (recentHistory.length > 3) {
+          recentHistory.shift();
+        }
+      }
+
+      processed += 1;
+      reportProgress(frameIdx);
+    }
+  }
+
+  // Backward pass: decode small forward chunks and walk each chunk in reverse to bound memory.
+  if (backwardRange) {
+    const [bStop, bStart] = backwardRange;
+    const frameBytes = Math.max(1, refRgb.width * refRgb.height * 3);
+    const chunkSize = Math.max(8, Math.min(32, Math.floor(MAX_BACKWARD_CHUNK_BYTES / frameBytes)));
+
+    const seed = results[startFrom];
+    const recentHistory: TrackedPoint[] = seed ? [seed] : [];
+
+    for (let chunkEnd = bStart; chunkEnd >= bStop; chunkEnd -= chunkSize) {
+      const chunkStart = Math.max(bStop, chunkEnd - chunkSize + 1);
+      const chunkFrames = new Map<number, RgbFrame>();
+      const startTs = Math.max(0, frames[chunkStart]!.timestamp - 1e-5);
+      const endTs = frames[chunkEnd]!.timestamp + 0.002;
+
+      for await (const sample of sink.samples(startTs, endTs)) {
+        if (requestId !== latestTrackRequestId) {
+          sample.close();
+          chunkFrames.clear();
+          return;
+        }
+        try {
+          const frameIdx = findNearestFrameIndex(frames, sample.timestamp);
+          if (frameIdx < chunkStart || frameIdx > chunkEnd || chunkFrames.has(frameIdx)) {
+            continue;
+          }
+          if (anchorMap.has(frameIdx)) {
+            continue;
+          }
+          chunkFrames.set(frameIdx, extractRgbFrameFromSample(sample, workCanvas, workCtx));
+        } finally {
+          sample.close();
+        }
+      }
+
+      for (let frameIdx = chunkEnd; frameIdx >= chunkStart; frameIdx -= 1) {
+        if (requestId !== latestTrackRequestId) {
+          chunkFrames.clear();
+          return;
+        }
+
+        if (anchorMap.has(frameIdx) && results[frameIdx]) {
+          recentHistory.length = 0;
+          recentHistory.push(results[frameIdx]!);
+          processed += 1;
+          reportProgress(frameIdx);
+          continue;
+        }
+
+        const rgb = chunkFrames.get(frameIdx);
+        chunkFrames.delete(frameIdx);
+        if (!rgb) {
+          continue;
+        }
+
+        const pred = predictNextCenter(recentHistory, frames[frameIdx]!.timestamp);
+        const match = trackElementInFrame(rgb, templatePyramid, pred.x, pred.y, config);
+        const status = classifyTrackStatus(
+          match.score,
+          match.visibleFraction,
+          config.lowConfidenceThreshold,
+        );
+        const point: TrackedPoint = {
+          frameIndex: frameIdx,
+          timestamp: frames[frameIdx]!.timestamp,
+          x: match.centerX,
+          y: match.centerY,
+          confidence: match.score,
+          status,
+          usedFullFrameSearch: match.usedFullFrameSearch,
+          visibleFraction: match.visibleFraction,
+        };
+        results[frameIdx] = point;
+
+        if (status !== 'low-confidence') {
+          recentHistory.push(point);
+          if (recentHistory.length > 3) {
+            recentHistory.shift();
+          }
+        }
+
+        processed += 1;
+        reportProgress(frameIdx);
+      }
+
+      chunkFrames.clear();
+    }
+  }
+
+  const finalPoints = results.filter((pt): pt is TrackedPoint => pt !== undefined);
+  const elapsedMs = performance.now() - startedAtMs;
+
+  if (requestId !== latestTrackRequestId) {
+    return;
+  }
+
+  post({
+    type: 'tracked',
+    requestId,
+    result: summarizeTrackingResult({
+      refFrameIndex,
+      refBox,
+      emptyFrameIndex,
+      maskKeptFraction,
+      points: finalPoints,
+      elapsedMs,
+    }),
+  });
+}
+
 workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const message = event.data;
   switch (message.type) {
@@ -368,7 +818,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       break;
     case 'request-frame':
       latestFrameRequestId = message.requestId;
-      frameDecodeQueue = frameDecodeQueue
+      decodeQueue = decodeQueue
         .then(() => handleRequestFrame(message.requestId, message.frameIndex))
         .catch((error: unknown) => {
           if (message.requestId === latestFrameRequestId) {
@@ -380,9 +830,27 @@ workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {
           }
         });
       break;
+    case 'track-position':
+      latestTrackRequestId = message.requestId;
+      decodeQueue = decodeQueue
+        .then(() => handleTrackPosition(message.requestId, message.params))
+        .catch((error: unknown) => {
+          if (message.requestId === latestTrackRequestId) {
+            post({
+              type: 'error',
+              requestId: message.requestId,
+              message: formatErrorMessage(error),
+            });
+          }
+        });
+      break;
+    case 'cancel-tracking':
+      latestTrackRequestId += 1;
+      break;
     case 'dispose':
       latestLoadId += 1;
       latestFrameRequestId += 1;
+      latestTrackRequestId += 1;
       disposeActiveInput();
       post({ type: 'disposed', requestId: message.requestId });
       break;

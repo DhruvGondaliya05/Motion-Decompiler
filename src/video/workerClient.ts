@@ -1,3 +1,4 @@
+import type { TrackPositionRequestParams, TrackingResult } from '../tracking/types';
 import type { LoadedClipData, WorkerRequest, WorkerResponse } from './types';
 
 export interface DecodedFrameResult {
@@ -9,13 +10,13 @@ export interface DecodedFrameResult {
 }
 
 export interface LoadProgress {
-  readonly stage: 'reading' | 'indexing' | 'thumbnails';
+  readonly stage: 'reading' | 'indexing' | 'thumbnails' | 'tracking';
   readonly fraction: number;
   readonly detail: string;
 }
 
 interface PendingRequest<T> {
-  readonly kind: 'load' | 'frame' | 'dispose';
+  readonly kind: 'load' | 'frame' | 'track' | 'dispose';
   readonly resolve: (value: T) => void;
   readonly reject: (error: Error) => void;
   readonly onProgress?: (progress: LoadProgress) => void;
@@ -59,7 +60,6 @@ export class VideoDecoderClient {
   }
 
   requestFrame(frameIndex: number): Promise<DecodedFrameResult | null> {
-    // Supersede any older queued frame requests so fast scrubbing never leaks entries.
     for (const [id, entry] of this.pending.entries()) {
       if (entry.kind === 'frame') {
         this.pending.delete(id);
@@ -75,6 +75,38 @@ export class VideoDecoderClient {
       });
       this.post({ type: 'request-frame', requestId, frameIndex });
     });
+  }
+
+  trackPosition(
+    params: TrackPositionRequestParams,
+    onProgress?: (progress: LoadProgress) => void,
+  ): Promise<TrackingResult> {
+    for (const [id, entry] of this.pending.entries()) {
+      if (entry.kind === 'track') {
+        this.pending.delete(id);
+        entry.reject(new Error('Tracking cancelled.'));
+      }
+    }
+    const requestId = this.nextRequestId++;
+    return new Promise<TrackingResult>((resolve, reject) => {
+      this.pending.set(requestId, {
+        kind: 'track',
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        onProgress,
+      });
+      this.post({ type: 'track-position', requestId, params });
+    });
+  }
+
+  cancelTracking(): void {
+    for (const [id, entry] of this.pending.entries()) {
+      if (entry.kind === 'track') {
+        this.pending.delete(id);
+        entry.reject(new Error('Tracking cancelled.'));
+      }
+    }
+    this.post({ type: 'cancel-tracking' });
   }
 
   disposeActiveClip(): Promise<void> {
@@ -137,6 +169,10 @@ export class VideoDecoderClient {
           height: message.height,
           bitmap: message.bitmap,
         });
+        break;
+      case 'tracked':
+        this.pending.delete(message.requestId);
+        entry.resolve(message.result);
         break;
       case 'disposed':
         this.pending.delete(message.requestId);
