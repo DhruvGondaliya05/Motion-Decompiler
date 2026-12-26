@@ -86,6 +86,7 @@ Everything runs locally in your browser. The production build includes a strict 
 - **React** / **React DOM** (MIT): interface.
 - **Motion** (`motion/react`, MIT): lazy-loaded live preview on the Motion export tab.
 - **GSAP** + `CustomEase` (GSAP Standard "No Charge" license): lazy-loaded live preview on the GSAP export tab. Free for personal and commercial use; prohibits competing no-code visual builders.
+- **Instrument Sans** & **IBM Plex Mono** (SIL Open Font License 1.1, self-hosted via Fontsource): interface and monospace typography, bundled locally so no font requests leave the browser.
 
 ## How it was built
 
