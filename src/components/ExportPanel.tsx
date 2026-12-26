@@ -123,8 +123,6 @@ export function ExportPanel({
     [activeAxis, groundTruth, medianFrameGapMs, selectedChoice],
   );
 
-  // Run the actual exported CSS easing via the browser's Web Animations API (strict CSP safe)
-  // for CSS and JSON tabs. GSAP and Motion tabs mount their real lazy-loaded libraries instead.
   useEffect(() => {
     if (format !== 'css' && format !== 'json') {
       animationRef.current?.cancel();
@@ -229,7 +227,10 @@ export function ExportPanel({
   return (
     <section className="export-panel" aria-label="Fitted result and code export">
       <div className="tracking-header">
-        <h2 className="inspector-title">Fit & export</h2>
+        <div className="step-badge-title">
+          <span className="step-circle">3</span>
+          <h2 className="inspector-title">Copy your code</h2>
+        </div>
         <span className="timing-badge" data-testid="fit-recommendation">
           Rec:{' '}
           {recommendation === 'bezier'
@@ -241,109 +242,6 @@ export function ExportPanel({
       </div>
 
       <p className="tracking-hint">{recommendationReason}</p>
-
-      <div className="candidate-list" role="group" aria-label="Compare curve fits">
-        <button
-          type="button"
-          className="candidate-card"
-          aria-pressed={selectedChoice === 'bezier'}
-          onClick={() => onSelectChoice('bezier')}
-        >
-          <div className="candidate-top">
-            <span className="candidate-name">
-              Cubic-bezier {recommendation === 'bezier' ? '★' : ''}
-            </span>
-            <span className="mono-num candidate-err">
-              {bezier.avgErrorPct.toFixed(2)}% avg
-            </span>
-          </div>
-          <span className="candidate-params">
-            ({bezier.x1.toFixed(2)}, {bezier.y1.toFixed(2)}, {bezier.x2.toFixed(2)},{' '}
-            {bezier.y2.toFixed(2)}) · {(bezier.durationSec * 1000).toFixed(0)} ms
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className="candidate-card"
-          aria-pressed={selectedChoice === 'spring'}
-          onClick={() => onSelectChoice('spring')}
-        >
-          <div className="candidate-top">
-            <span className="candidate-name">
-              Spring (m=1) {recommendation === 'spring' ? '★' : ''}
-            </span>
-            <span className="mono-num candidate-err">
-              {spring.avgErrorPct.toFixed(2)}% avg
-            </span>
-          </div>
-          <span className="candidate-params">
-            k={spring.stiffness.toFixed(1)}, c={spring.damping.toFixed(1)}, ζ=
-            {spring.dampingRatio.toFixed(2)} · settle {(spring.settleDurationSec * 1000).toFixed(0)}{' '}
-            ms
-          </span>
-        </button>
-
-        {recommendation === 'linear' || selectedChoice === 'linear' ? (
-          <button
-            type="button"
-            className="candidate-card"
-            aria-pressed={selectedChoice === 'linear'}
-            onClick={() => onSelectChoice('linear')}
-          >
-            <div className="candidate-top">
-              <span className="candidate-name">
-                CSS linear() {recommendation === 'linear' ? '★' : ''}
-              </span>
-              <span className="mono-num candidate-err">
-                {linear.avgErrorPct.toFixed(2)}% avg
-              </span>
-            </div>
-            <span className="candidate-params">
-              {linear.stops.length} simplified stops · {(linear.durationSec * 1000).toFixed(0)} ms
-            </span>
-          </button>
-        ) : null}
-      </div>
-
-      <p className="honesty-note">
-        Different settings can produce nearly identical curves.
-      </p>
-
-      <div className="unit-controls">
-        <div className="unit-row">
-          <span className="unit-label">Recording scale</span>
-          <div className="zoom-control" role="group" aria-label="Recording scale">
-            {([1, 2, 3] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                className="zoom-button"
-                aria-pressed={settings.recordingScale === s}
-                onClick={() => onChangeSettings({ ...settings, recordingScale: s })}
-              >
-                {s}×
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="unit-row">
-          <span className="unit-label">Slow-motion</span>
-          <div className="zoom-control" role="group" aria-label="Slow-motion factor">
-            {([1, 2, 4] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                className="zoom-button"
-                aria-pressed={settings.slowMoFactor === f}
-                onClick={() => onChangeSettings({ ...settings, slowMoFactor: f })}
-              >
-                {f}×
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
 
       <div className="export-tabs" role="tablist" aria-label="Export format">
         {EXPORT_TABS.map((tab) => (
@@ -400,23 +298,22 @@ export function ExportPanel({
         {format === 'json' ? (
           <p className="export-subnote">
             {trackingResult.points.length} frames · Axes: {measuredAxesLabel || 'none'} · Opacity:{' '}
-            {trackingResult.emptyFrameIndex !== null ? 'measured' : 'null (not measured)'} · Schema
-            v1 (deterministic)
+            {trackingResult.emptyFrameIndex !== null ? 'measured' : 'null (not measured)'}
           </p>
         ) : format === 'gsap' ? (
           <p className="export-subnote">
-            Live preview runs GSAP + CustomEase locally (GSAP Standard No-Charge license).
+            Runs GSAP + CustomEase locally (GSAP Standard No-Charge license).
           </p>
         ) : format === 'motion' ? (
           <p className="export-subnote">
-            Live preview runs motion/react locally (MIT license).
+            Runs motion/react locally (MIT license).
           </p>
         ) : null}
       </div>
 
       <div className="code-block-wrap">
         <div className="code-block-header">
-          <span className="unit-label">{activeTabLabel}</span>
+          <span className="unit-label">{activeTabLabel} snippet</span>
           <div className="code-block-actions">
             {format === 'json' ? (
               <button
@@ -443,6 +340,116 @@ export function ExportPanel({
           <code>{activeCode}</code>
         </pre>
       </div>
+
+      <details className="drawer">
+        <summary className="drawer-summary">
+          <span>Compare curves &amp; adjust speed/scale</span>
+        </summary>
+        <div className="drawer-body">
+          <div className="candidate-list" role="group" aria-label="Compare curve fits">
+            <button
+              type="button"
+              className="candidate-card"
+              aria-pressed={selectedChoice === 'bezier'}
+              onClick={() => onSelectChoice('bezier')}
+            >
+              <div className="candidate-top">
+                <span className="candidate-name">
+                  Smooth curve (bezier) {recommendation === 'bezier' ? '· Best fit' : ''}
+                </span>
+                <span className="mono-num candidate-err">
+                  {bezier.avgErrorPct.toFixed(2)}% err
+                </span>
+              </div>
+              <span className="candidate-params">
+                ({bezier.x1.toFixed(2)}, {bezier.y1.toFixed(2)}, {bezier.x2.toFixed(2)},{' '}
+                {bezier.y2.toFixed(2)}) · {(bezier.durationSec * 1000).toFixed(0)} ms
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="candidate-card"
+              aria-pressed={selectedChoice === 'spring'}
+              onClick={() => onSelectChoice('spring')}
+            >
+              <div className="candidate-top">
+                <span className="candidate-name">
+                  Spring (physics) {recommendation === 'spring' ? '· Best fit' : ''}
+                </span>
+                <span className="mono-num candidate-err">
+                  {spring.avgErrorPct.toFixed(2)}% err
+                </span>
+              </div>
+              <span className="candidate-params">
+                stiffness {spring.stiffness.toFixed(1)}, damping {spring.damping.toFixed(1)}, mass 1 ·{' '}
+                {(spring.settleDurationSec * 1000).toFixed(0)} ms
+              </span>
+            </button>
+
+            {recommendation === 'linear' || selectedChoice === 'linear' ? (
+              <button
+                type="button"
+                className="candidate-card"
+                aria-pressed={selectedChoice === 'linear'}
+                onClick={() => onSelectChoice('linear')}
+              >
+                <div className="candidate-top">
+                  <span className="candidate-name">
+                    Exact path (linear()) {recommendation === 'linear' ? '· Best fit' : ''}
+                  </span>
+                  <span className="mono-num candidate-err">
+                    {linear.avgErrorPct.toFixed(2)}% err
+                  </span>
+                </div>
+                <span className="candidate-params">
+                  {linear.stops.length} simplified stops · {(linear.durationSec * 1000).toFixed(0)} ms
+                </span>
+              </button>
+            ) : null}
+          </div>
+
+          <p className="honesty-note">
+            Higher stiffness feels snappier; lower damping feels bouncier. Different settings can
+            trace nearly identical curves.
+          </p>
+
+          <div className="unit-controls">
+            <div className="unit-row">
+              <span className="unit-label">Screen scale (Retina / phone)</span>
+              <div className="zoom-control" role="group" aria-label="Recording scale">
+                {([1, 2, 3] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="zoom-button"
+                    aria-pressed={settings.recordingScale === s}
+                    onClick={() => onChangeSettings({ ...settings, recordingScale: s })}
+                  >
+                    {s}×
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="unit-row">
+              <span className="unit-label">Recorded in slow-mo</span>
+              <div className="zoom-control" role="group" aria-label="Slow-motion factor">
+                {([1, 2, 4] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className="zoom-button"
+                    aria-pressed={settings.slowMoFactor === f}
+                    onClick={() => onChangeSettings({ ...settings, slowMoFactor: f })}
+                  >
+                    {f}×
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
 
       {benchmark ? (
         <div

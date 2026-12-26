@@ -149,8 +149,8 @@ export function CurveGraphPanel({
     <section className="curve-panel" aria-label="Synced motion curve graph">
       <div className="curve-panel-header">
         <div className="curve-title-group">
-          <h2 className="inspector-title">Progress curve</h2>
-          <span className="curve-sub-meta">Click or drag graph to scrub video</span>
+          <h2 className="inspector-title">Speed curve (start 0 → finish 1)</h2>
+          <span className="curve-sub-meta">Click or drag anywhere on the chart to jump to that frame</span>
         </div>
 
         <div className="curve-controls">

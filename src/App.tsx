@@ -653,7 +653,7 @@ export function App() {
                 aria-current={route === 'viewer' ? 'page' : undefined}
                 onClick={() => navigate('viewer')}
               >
-                Viewer
+                Home
               </button>
               <button
                 type="button"
@@ -753,6 +753,30 @@ export function App() {
             </div>
 
             <div className="sidebar-stack">
+              <div className="stepper-card" aria-label="Workflow progress">
+                <div
+                  className="stepper-item"
+                  data-state={refBox ? 'done' : 'active'}
+                >
+                  <span className="stepper-num">{refBox ? '✓ Step 1' : 'Step 1'}</span>
+                  <span className="stepper-label">Select</span>
+                </div>
+                <div
+                  className="stepper-item"
+                  data-state={trackingResult ? 'done' : refBox ? 'active' : 'pending'}
+                >
+                  <span className="stepper-num">{trackingResult ? '✓ Step 2' : 'Step 2'}</span>
+                  <span className="stepper-label">Measure</span>
+                </div>
+                <div
+                  className="stepper-item"
+                  data-state={motionFit ? 'active' : 'pending'}
+                >
+                  <span className="stepper-num">Step 3</span>
+                  <span className="stepper-label">Copy code</span>
+                </div>
+              </div>
+
               <TrackingPanel
                 currentFrameIndex={currentIndex}
                 activeTrackPoint={activeTrackPoint}

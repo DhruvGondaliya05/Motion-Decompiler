@@ -138,13 +138,13 @@ export function Timeline({
             </span>
           </div>
           <div className="readout-cell">
-            <span className="readout-label">Timestamp</span>
+            <span className="readout-label">Time</span>
             <span className="readout-value" data-testid="frame-timestamp">
               {currentFrame ? formatTimestampMs(currentFrame.timestamp) : 'not measured'}
             </span>
           </div>
           <div className="readout-cell">
-            <span className="readout-label">Gap (Δt)</span>
+            <span className="readout-label">Step gap</span>
             <span
               className="readout-value"
               data-irregular={currentGapIrregular ? 'true' : 'false'}
@@ -239,68 +239,79 @@ export function Timeline({
           </svg>
         ) : null}
 
-        <div className="gap-section">
-          <div className="gap-label-row">
-            <span className="gap-label">Frame timing gaps (real timestamps)</span>
-            <span className="gap-legend">
-              <span className="gap-swatch gap-swatch-normal" aria-hidden="true" />
-              Typical
-              <span className="gap-swatch gap-swatch-irregular" aria-hidden="true" />
-              Uneven jump
+        <details className="drawer" open={timing.isVariableFrameRate}>
+          <summary className="drawer-summary">
+            <span>
+              {timing.isVariableFrameRate
+                ? 'Frame spacing (uneven timing detected)'
+                : 'Frame spacing (steady rate)'}
             </span>
+          </summary>
+          <div className="drawer-body">
+            <div className="gap-section">
+              <div className="gap-label-row">
+                <span className="gap-label">Time gap between each frame</span>
+                <span className="gap-legend">
+                  <span className="gap-swatch gap-swatch-normal" aria-hidden="true" />
+                  Typical
+                  <span className="gap-swatch gap-swatch-irregular" aria-hidden="true" />
+                  Uneven jump
+                </span>
+              </div>
+              <svg
+                className="gap-svg"
+                viewBox={`0 0 ${TRACK_SVG_WIDTH} ${GAP_SVG_HEIGHT}`}
+                preserveAspectRatio="none"
+                role="img"
+                aria-label={
+                  timing.isVariableFrameRate
+                    ? `Frame gap chart highlighting ${timing.irregularFrameIndices.length} uneven timing jumps.`
+                    : 'Frame gap chart showing steady frame spacing.'
+                }
+              >
+                {timing.medianGapMs !== null ? (
+                  <line
+                    x1="0"
+                    y1={GAP_SVG_HEIGHT - (timing.medianGapMs / maxGapForScale) * (GAP_SVG_HEIGHT - 6)}
+                    x2={TRACK_SVG_WIDTH}
+                    y2={GAP_SVG_HEIGHT - (timing.medianGapMs / maxGapForScale) * (GAP_SVG_HEIGHT - 6)}
+                    className="gap-median-line"
+                  />
+                ) : null}
+
+                {frames.slice(1).map((frame) => {
+                  const delta = frame.deltaMs ?? 0;
+                  const barHeight = Math.max(
+                    3,
+                    Math.min(GAP_SVG_HEIGHT - 2, (delta / maxGapForScale) * (GAP_SVG_HEIGHT - 6)),
+                  );
+                  const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
+                  const barWidth = Math.max(2, Math.min(10, TRACK_SVG_WIDTH / Math.max(1, totalFrames) - 1));
+                  const irregular = isIrregularGap(delta, timing.medianGapMs);
+                  const active = frame.index === currentIndex;
+                  return (
+                    <rect
+                      key={frame.index}
+                      x={Math.max(0, x - barWidth / 2)}
+                      y={GAP_SVG_HEIGHT - barHeight}
+                      width={barWidth}
+                      height={barHeight}
+                      className={
+                        active
+                          ? 'gap-bar gap-bar-active'
+                          : irregular
+                            ? 'gap-bar gap-bar-irregular'
+                            : 'gap-bar'
+                      }
+                    />
+                  );
+                })}
+
+                <line x1={playheadX} y1="0" x2={playheadX} y2={GAP_SVG_HEIGHT} className="gap-cursor" />
+              </svg>
+            </div>
           </div>
-          <svg
-            className="gap-svg"
-            viewBox={`0 0 ${TRACK_SVG_WIDTH} ${GAP_SVG_HEIGHT}`}
-            preserveAspectRatio="none"
-            role="img"
-            aria-label={
-              timing.isVariableFrameRate
-                ? `Frame gap chart highlighting ${timing.irregularFrameIndices.length} uneven timing jumps.`
-                : 'Frame gap chart showing steady frame spacing.'
-            }
-          >
-            {timing.medianGapMs !== null ? (
-              <line
-                x1="0"
-                y1={GAP_SVG_HEIGHT - (timing.medianGapMs / maxGapForScale) * (GAP_SVG_HEIGHT - 6)}
-                x2={TRACK_SVG_WIDTH}
-                y2={GAP_SVG_HEIGHT - (timing.medianGapMs / maxGapForScale) * (GAP_SVG_HEIGHT - 6)}
-                className="gap-median-line"
-              />
-            ) : null}
-
-            {frames.slice(1).map((frame) => {
-              const delta = frame.deltaMs ?? 0;
-              const barHeight = Math.max(
-                3,
-                Math.min(GAP_SVG_HEIGHT - 2, (delta / maxGapForScale) * (GAP_SVG_HEIGHT - 6)),
-              );
-              const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
-              const barWidth = Math.max(2, Math.min(10, TRACK_SVG_WIDTH / Math.max(1, totalFrames) - 1));
-              const irregular = isIrregularGap(delta, timing.medianGapMs);
-              const active = frame.index === currentIndex;
-              return (
-                <rect
-                  key={frame.index}
-                  x={Math.max(0, x - barWidth / 2)}
-                  y={GAP_SVG_HEIGHT - barHeight}
-                  width={barWidth}
-                  height={barHeight}
-                  className={
-                    active
-                      ? 'gap-bar gap-bar-active'
-                      : irregular
-                        ? 'gap-bar gap-bar-irregular'
-                        : 'gap-bar'
-                  }
-                />
-              );
-            })}
-
-            <line x1={playheadX} y1="0" x2={playheadX} y2={GAP_SVG_HEIGHT} className="gap-cursor" />
-          </svg>
-        </div>
+        </details>
       </div>
     </section>
   );

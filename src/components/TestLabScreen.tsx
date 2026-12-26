@@ -143,18 +143,16 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
     <main className="lab-main">
       <section className="lab-header" aria-labelledby="lab-title">
         <div>
-          <p className="eyebrow">Milestone 2 · Synthetic clip generator</p>
+          <p className="eyebrow">Built-in practice clips</p>
           <h1 id="lab-title" className="lab-title">
             Test Lab
           </h1>
           <p className="lab-subtitle">
-            Generate MP4 or WebM videos with known exact motion right in your browser, so every
-            tracking and curve-fitting step can be graded honestly.
+            Pick any animation below to generate a real video right in your browser, then open it
+            to check how closely Motion Decompiler recovers the exact curve.
           </p>
         </div>
-        <p className="lab-scope-note">
-          Automated recovered-vs-true error comparisons switch on in Milestones 3–5.
-        </p>
+        <p className="lab-scope-note">16 clips with known exact answers</p>
       </section>
 
       <div className="lab-grid">

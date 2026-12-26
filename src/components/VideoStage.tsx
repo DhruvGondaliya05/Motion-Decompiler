@@ -252,8 +252,31 @@ export function VideoStage({
       ? 'Drag inside the box to correct this frame'
       : `Frame ${currentFrame.index + 1} of ${metadata.frameCount} at ${formatTimestampMs(currentFrame.timestamp)}`;
 
+  const guide = isDrawingBox
+    ? { step: 'Step 1', text: 'Click and drag a box tightly around the moving item.' }
+    : allTrackPoints.length > 0
+      ? {
+          step: 'Done',
+          text: 'Click the curve below to inspect any frame, or drag the box if a frame slipped.',
+        }
+      : refBox
+        ? {
+            step: 'Step 2',
+            text: 'Box selected! Click “Track position” on the right to measure its motion.',
+          }
+        : {
+            step: 'Step 1',
+            text: 'Jump to a clear resting frame (usually the end), then click “Draw box”.',
+          };
+
   return (
     <section className="stage-shell" aria-label="Video frame viewer">
+      <div className="stage-guide-bar">
+        <span>
+          <span className="stage-guide-step">{guide.step}</span>
+          {guide.text}
+        </span>
+      </div>
       <div className="stage-mat" data-zoom={zoom}>
         <div className="stage-frame">
           <canvas
@@ -403,7 +426,7 @@ export function VideoStage({
             ))}
           </div>
           <span className="stage-state" aria-live="polite">
-            {isDecodingFrame ? 'Decoding…' : `PTS ${formatTimestampMs(currentFrame.timestamp)}`}
+            {isDecodingFrame ? 'Decoding…' : `Time ${formatTimestampMs(currentFrame.timestamp)}`}
           </span>
         </div>
       </div>
