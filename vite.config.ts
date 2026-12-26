@@ -30,5 +30,8 @@ function injectProductionCsp(): Plugin {
 
 export default defineConfig({
   base: '/Motion-Decompiler/',
+  worker: {
+    format: 'es',
+  },
   plugins: [react(), injectProductionCsp()],
 });
