@@ -8,6 +8,8 @@ type ZoomMode = 'fit' | '100' | '200';
 
 interface VideoStageProps {
   readonly metadata: ClipMetadata;
+  readonly videoUrl: string | null;
+  readonly isPlaying: boolean;
   readonly currentFrame: FrameEntry;
   readonly bitmap: ImageBitmap | null;
   readonly isDecodingFrame: boolean;
@@ -26,6 +28,8 @@ interface VideoStageProps {
   readonly showTrail: boolean;
   readonly onCommitBox: (rect: BoxRect, frameIndex: number) => void;
   readonly onManualDragCenter: (frameIndex: number, centerX: number, centerY: number) => void;
+  readonly onPlaybackTime: (timeSec: number) => void;
+  readonly onPlaybackEnded: () => void;
 }
 
 interface DragState {
@@ -40,6 +44,8 @@ interface DragState {
 
 export function VideoStage({
   metadata,
+  videoUrl,
+  isPlaying,
   currentFrame,
   bitmap,
   isDecodingFrame,
@@ -53,11 +59,85 @@ export function VideoStage({
   showTrail,
   onCommitBox,
   onManualDragCenter,
+  onPlaybackTime,
+  onPlaybackEnded,
 }: VideoStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [zoom, setZoom] = useState<ZoomMode>('fit');
   const [drag, setDrag] = useState<DragState | null>(null);
+
+  const useHardwareVideo = Boolean(isPlaying && videoUrl);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !videoUrl) {
+      return;
+    }
+
+    if (!isPlaying) {
+      video.pause();
+      return;
+    }
+
+    // Start native hardware-accelerated playback from the active frame's real timestamp.
+    if (video.currentTime >= metadata.durationSec - 0.04 || Math.abs(video.currentTime - currentFrame.timestamp) > 0.08) {
+      video.currentTime = currentFrame.timestamp >= metadata.durationSec - 0.04 ? 0 : currentFrame.timestamp;
+    }
+
+    const playPromise = video.play();
+    if (playPromise) {
+      playPromise.catch(() => {
+        onPlaybackEnded();
+      });
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+    let rvfcId = 0;
+
+    type VideoWithRvfc = HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
+    };
+    const v = video as VideoWithRvfc;
+
+    const handleEnded = () => {
+      if (!cancelled) onPlaybackEnded();
+    };
+    video.addEventListener('ended', handleEnded);
+
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      const onFrame = (_now: number, meta: { mediaTime: number }) => {
+        if (cancelled) return;
+        onPlaybackTime(meta.mediaTime);
+        rvfcId = v.requestVideoFrameCallback!(onFrame);
+      };
+      rvfcId = v.requestVideoFrameCallback(onFrame);
+    } else {
+      const tick = () => {
+        if (cancelled) return;
+        onPlaybackTime(video.currentTime);
+        rafId = window.requestAnimationFrame(tick);
+      };
+      rafId = window.requestAnimationFrame(tick);
+    }
+
+    return () => {
+      cancelled = true;
+      video.removeEventListener('ended', handleEnded);
+      video.pause();
+      if (rvfcId && typeof v.cancelVideoFrameCallback === 'function') {
+        v.cancelVideoFrameCallback(rvfcId);
+      }
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+    // Intentionally re-run only when play state or clip URL toggles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, videoUrl]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -286,6 +366,19 @@ export function VideoStage({
             className={canvasClass}
             aria-label={stageLabel}
           />
+          {videoUrl ? (
+            <video
+              ref={videoRef}
+              src={videoUrl}
+              muted
+              playsInline
+              preload="auto"
+              data-active={useHardwareVideo ? 'true' : 'false'}
+              data-testid="playback-video"
+              className="stage-video"
+              aria-hidden="true"
+            />
+          ) : null}
 
           <svg
             ref={svgRef}

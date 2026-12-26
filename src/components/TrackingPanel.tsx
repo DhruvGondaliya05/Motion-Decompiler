@@ -1,3 +1,11 @@
+import {
+  IconActivity,
+  IconCheck,
+  IconChevron,
+  IconCrosshair,
+  IconRefresh,
+  IconTrash,
+} from './Icons';
 import type { GroundTruthManifest } from '../lab/types';
 import {
   POSITION_TARGET_PX,
@@ -115,7 +123,8 @@ export function TrackingPanel({
             disabled={isTracking}
             onClick={onToggleDrawBox}
           >
-            {isDrawingBox ? 'Cancel draw' : refBox ? 'Redraw box' : 'Draw box'}
+            <IconCrosshair size={14} />
+            <span>{isDrawingBox ? 'Cancel draw' : refBox ? 'Redraw box' : 'Draw box'}</span>
           </button>
 
           {refBox ? (
@@ -125,7 +134,8 @@ export function TrackingPanel({
               disabled={isTracking}
               onClick={onClearSelection}
             >
-              Clear
+              <IconTrash size={14} />
+              <span>Clear</span>
             </button>
           ) : null}
         </div>
@@ -133,6 +143,7 @@ export function TrackingPanel({
         <details className="drawer" open={emptyFrameIndex !== null || trackScale}>
           <summary className="drawer-summary">
             <span>Optional: fading or resizing?</span>
+            <IconChevron size={14} className="drawer-chevron" />
           </summary>
           <div className="drawer-body">
             <p className="tracking-subnote">
@@ -202,7 +213,8 @@ export function TrackingPanel({
             disabled={!refBox || isTracking}
             onClick={onTrackPosition}
           >
-            {isTracking ? 'Measuring…' : trackingResult ? 'Track again' : 'Track position'}
+            {trackingResult ? <IconRefresh size={15} /> : <IconActivity size={15} />}
+            <span>{isTracking ? 'Measuring…' : trackingResult ? 'Track again' : 'Track position'}</span>
           </button>
           {isTracking ? (
             <button type="button" className="ghost-button" onClick={onCancelTracking}>
@@ -228,7 +240,8 @@ export function TrackingPanel({
           <div className="tracking-summary">
             {trackingResult.lowConfidenceFrameIndices.length === 0 ? (
               <div className="status-banner-ok">
-                Tracked cleanly across all {trackingResult.points.length} frames.
+                <IconCheck size={15} />
+                <span>Tracked cleanly across all {trackingResult.points.length} frames.</span>
               </div>
             ) : (
               <div className="low-conf-box">
@@ -356,6 +369,7 @@ export function TrackingPanel({
             <details className="drawer">
               <summary className="drawer-summary">
                 <span>Tracking details</span>
+                <IconChevron size={14} className="drawer-chevron" />
               </summary>
               <div className="drawer-body">
                 <dl className="tracking-meta">

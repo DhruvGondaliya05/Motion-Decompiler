@@ -56,9 +56,10 @@ export function App() {
 
   const clientRef = useRef<VideoDecoderClient | null>(null);
   const activeBitmapRef = useRef<ImageBitmap | null>(null);
-  const playbackAnchorRef = useRef<{ wallStartMs: number; clipStartSec: number } | null>(null);
+  const videoUrlRef = useRef<string | null>(null);
 
   const [clip, setClip] = useState<LoadedClipData | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [groundTruth, setGroundTruth] = useState<GroundTruthManifest | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
@@ -163,6 +164,15 @@ export function App() {
     }
   }, []);
 
+  const replaceVideoUrl = useCallback((nextUrl: string | null) => {
+    const previous = videoUrlRef.current;
+    videoUrlRef.current = nextUrl;
+    setVideoUrl(nextUrl);
+    if (previous && previous !== nextUrl) {
+      URL.revokeObjectURL(previous);
+    }
+  }, []);
+
   useEffect(() => {
     const client = new VideoDecoderClient();
     clientRef.current = client;
@@ -172,6 +182,10 @@ export function App() {
       if (activeBitmapRef.current) {
         activeBitmapRef.current.close();
         activeBitmapRef.current = null;
+      }
+      if (videoUrlRef.current) {
+        URL.revokeObjectURL(videoUrlRef.current);
+        videoUrlRef.current = null;
       }
     };
   }, []);
@@ -215,6 +229,7 @@ export function App() {
       setGroundTruth(null);
       setCurrentIndex(0);
       replaceBitmap(null);
+      replaceVideoUrl(null);
       setLoadError(null);
       setDecodeError(null);
       setIsLoadingClip(true);
@@ -227,6 +242,7 @@ export function App() {
       try {
         const loaded = await client.loadFile(file, (progress) => setLoadProgress(progress));
         replaceBitmap(null);
+        replaceVideoUrl(URL.createObjectURL(file));
         setClip(loaded);
         setGroundTruth(attachedTruth);
         setCurrentIndex(0);
@@ -240,7 +256,7 @@ export function App() {
         setLoadProgress(null);
       }
     },
-    [replaceBitmap, resetTrackingState],
+    [replaceBitmap, replaceVideoUrl, resetTrackingState],
   );
 
   const handleOpenGeneratedClip = useCallback(
@@ -287,15 +303,16 @@ export function App() {
     setDecodeError(null);
     setLoadError(null);
     replaceBitmap(null);
+    replaceVideoUrl(null);
     try {
       await clientRef.current?.disposeActiveClip();
     } catch {
       // Ignore cleanup errors when closing a clip.
     }
-  }, [replaceBitmap, resetTrackingState]);
+  }, [replaceBitmap, replaceVideoUrl, resetTrackingState]);
 
   useEffect(() => {
-    if (!clip) {
+    if (!clip || isPlaying) {
       return;
     }
     const client = clientRef.current;
@@ -336,54 +353,20 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [clip, currentIndex, replaceBitmap]);
+  }, [clip, currentIndex, isPlaying, replaceBitmap]);
 
-  // Real-timestamp playback loop (never advances by fixed frameNumber / fps).
-  useEffect(() => {
-    if (!isPlaying || !clip || clip.frames.length < 2 || route !== 'viewer') {
-      playbackAnchorRef.current = null;
-      return;
-    }
-
-    const firstTs = clip.frames[0]!.timestamp;
-    const lastTs = clip.frames[clip.frames.length - 1]!.timestamp;
-    const startTs = clip.frames[currentIndex]?.timestamp ?? firstTs;
-    const initialClipSec = startTs >= lastTs ? firstTs : startTs;
-    if (startTs >= lastTs) {
-      setCurrentIndex(0);
-    }
-
-    playbackAnchorRef.current = {
-      wallStartMs: performance.now(),
-      clipStartSec: initialClipSec,
-    };
-
-    let rafId = 0;
-    const tick = (nowMs: number) => {
-      const anchor = playbackAnchorRef.current;
-      if (!anchor) {
-        return;
-      }
-      const elapsedSec = (nowMs - anchor.wallStartMs) / 1000;
-      const targetSec = anchor.clipStartSec + elapsedSec;
-      if (targetSec >= lastTs) {
-        setCurrentIndex(clip.frames.length - 1);
-        setIsPlaying(false);
-        return;
-      }
-      const nextIndex = findNearestFrameIndex(clip.frames, targetSec);
+  const handlePlaybackTime = useCallback(
+    (timeSec: number) => {
+      if (!clip || clip.frames.length === 0) return;
+      const nextIndex = findNearestFrameIndex(clip.frames, timeSec);
       setCurrentIndex((prev) => (prev === nextIndex ? prev : nextIndex));
-      rafId = window.requestAnimationFrame(tick);
-    };
+    },
+    [clip],
+  );
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      playbackAnchorRef.current = null;
-    };
-    // Intentionally start playback anchor only when play toggles, route changes, or clip changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, clip, route]);
+  const handlePlaybackEnded = useCallback(() => {
+    setIsPlaying(false);
+  }, []);
 
   const handleSelectFrameIndex = useCallback(
     (index: number) => {
@@ -705,6 +688,8 @@ export function App() {
             <div className="workspace-primary">
               <VideoStage
                 metadata={clip.metadata}
+                videoUrl={videoUrl}
+                isPlaying={isPlaying}
                 currentFrame={currentFrame}
                 bitmap={bitmap}
                 isDecodingFrame={isDecodingFrame}
@@ -718,6 +703,8 @@ export function App() {
                 showTrail={showTrail}
                 onCommitBox={handleCommitBox}
                 onManualDragCenter={handleManualDragCenter}
+                onPlaybackTime={handlePlaybackTime}
+                onPlaybackEnded={handlePlaybackEnded}
               />
 
               <Timeline
@@ -752,7 +739,7 @@ export function App() {
               ) : null}
             </div>
 
-            <div className="sidebar-stack">
+            <aside className="inspector-rail" aria-label="Tracking and export controls">
               <div className="stepper-card" aria-label="Workflow progress">
                 <div
                   className="stepper-item"
@@ -832,7 +819,7 @@ export function App() {
                 groundTruth={groundTruth}
                 onOpenTestLab={() => navigate('test-lab')}
               />
-            </div>
+            </aside>
           </div>
         </main>
       ) : (

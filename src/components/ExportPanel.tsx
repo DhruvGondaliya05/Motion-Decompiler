@@ -1,4 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  IconCheck,
+  IconChevron,
+  IconCopy,
+  IconDownload,
+  IconRefresh,
+} from './Icons';
 import { buildCssExport } from '../fitting/cssExport';
 import {
   CURVE_TARGET_PCT,
@@ -269,7 +276,8 @@ export function ExportPanel({
             className="ghost-button button-compact"
             onClick={() => setReplayCount((c) => c + 1)}
           >
-            Replay
+            <IconRefresh size={13} />
+            <span>Replay</span>
           </button>
         </div>
         <div className="preview-track">
@@ -321,7 +329,8 @@ export function ExportPanel({
                 className="ghost-button button-compact"
                 onClick={handleDownloadJson}
               >
-                Download JSON
+                <IconDownload size={13} />
+                <span>Download JSON</span>
               </button>
             ) : null}
             <button
@@ -329,7 +338,8 @@ export function ExportPanel({
               className="ghost-button button-compact"
               onClick={() => void handleCopy()}
             >
-              {copied ? 'Copied!' : `Copy ${activeTabLabel}`}
+              {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
+              <span>{copied ? 'Copied!' : `Copy ${activeTabLabel}`}</span>
             </button>
           </div>
         </div>
@@ -344,6 +354,7 @@ export function ExportPanel({
       <details className="drawer">
         <summary className="drawer-summary">
           <span>Compare curves &amp; adjust speed/scale</span>
+          <IconChevron size={14} className="drawer-chevron" />
         </summary>
         <div className="drawer-body">
           <div className="candidate-list" role="group" aria-label="Compare curve fits">
@@ -448,6 +459,36 @@ export function ExportPanel({
               </div>
             </div>
           </div>
+        </div>
+      </details>
+
+      <details className="drawer">
+        <summary className="drawer-summary">
+          <span>How this clip was solved</span>
+          <IconChevron size={14} className="drawer-chevron" />
+        </summary>
+        <div className="drawer-body">
+          <ol className="how-solved-list">
+            <li>
+              <strong>1. Read real frame times:</strong> Scanned {metadata.frameCount} frames using
+              their exact timestamps ({metadata.timing.isVariableFrameRate ? 'variable' : 'steady'}{' '}
+              rate).
+            </li>
+            <li>
+              <strong>2. Matched your box:</strong> Tracked pixels against your reference box across
+              every frame (median confidence {Math.round(trackingResult.medianConfidence * 100)}%).
+            </li>
+            <li>
+              <strong>3. Fitted the simplest curve:</strong> Tested smooth bezier, damped spring,
+              and exact path models and highlighted{' '}
+              {recommendation === 'bezier'
+                ? 'smooth bezier'
+                : recommendation === 'spring'
+                  ? 'damped spring'
+                  : 'exact linear() path'}
+              .
+            </li>
+          </ol>
         </div>
       </details>
 

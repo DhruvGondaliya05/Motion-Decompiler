@@ -52,6 +52,7 @@ import {
 const MAX_THUMBNAILS = 24;
 const THUMBNAIL_MAX_HEIGHT = 96;
 const MAX_BACKWARD_CHUNK_BYTES = 40 * 1024 * 1024;
+const MAX_FRAME_CACHE_BYTES = 24 * 1024 * 1024;
 
 interface WorkerScopeLike {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -68,7 +69,52 @@ let latestFrameRequestId = 0;
 let latestTrackRequestId = 0;
 let decodeQueue: Promise<void> = Promise.resolve();
 
+interface CachedFrame {
+  readonly timestamp: number;
+  readonly width: number;
+  readonly height: number;
+  readonly byteSize: number;
+  readonly bitmap: ImageBitmap;
+}
+
+const frameCache = new Map<number, CachedFrame>();
+let frameCacheBytes = 0;
+
+function clearFrameCache(): void {
+  for (const entry of frameCache.values()) {
+    entry.bitmap.close();
+  }
+  frameCache.clear();
+  frameCacheBytes = 0;
+}
+
+function cacheDecodedFrame(frameIndex: number, entry: CachedFrame): void {
+  const existing = frameCache.get(frameIndex);
+  if (existing) {
+    existing.bitmap.close();
+    frameCacheBytes -= existing.byteSize;
+    frameCache.delete(frameIndex);
+  }
+  if (entry.byteSize > MAX_FRAME_CACHE_BYTES) {
+    entry.bitmap.close();
+    return;
+  }
+  while (frameCacheBytes + entry.byteSize > MAX_FRAME_CACHE_BYTES && frameCache.size > 0) {
+    const oldestKey = frameCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = frameCache.get(oldestKey);
+    if (oldest) {
+      oldest.bitmap.close();
+      frameCacheBytes -= oldest.byteSize;
+    }
+    frameCache.delete(oldestKey);
+  }
+  frameCache.set(frameIndex, entry);
+  frameCacheBytes += entry.byteSize;
+}
+
 function disposeActiveInput(): void {
+  clearFrameCache();
   activeSink = null;
   activeFrames = [];
   if (activeInput) {
@@ -355,6 +401,31 @@ async function handleRequestFrame(requestId: number, frameIndex: number): Promis
   }
 
   const clampedIndex = Math.min(activeFrames.length - 1, Math.max(0, frameIndex));
+  const cached = frameCache.get(clampedIndex);
+  if (cached) {
+    // Refresh LRU order and send a fast clone so stepping back/forth stays sub-millisecond.
+    frameCache.delete(clampedIndex);
+    frameCache.set(clampedIndex, cached);
+    const cloned = await createImageBitmap(cached.bitmap);
+    if (requestId !== latestFrameRequestId) {
+      cloned.close();
+      return;
+    }
+    post(
+      {
+        type: 'frame',
+        requestId,
+        frameIndex: clampedIndex,
+        timestamp: cached.timestamp,
+        width: cached.width,
+        height: cached.height,
+        bitmap: cloned,
+      },
+      [cloned],
+    );
+    return;
+  }
+
   const frame = activeFrames[clampedIndex]!;
   const sample = await activeSink.getSample(frame.timestamp);
   if (!sample) {
@@ -393,6 +464,20 @@ async function handleRequestFrame(requestId: number, frameIndex: number): Promis
     if (requestId !== latestFrameRequestId) {
       bitmap.close();
       return;
+    }
+
+    // Store a bounded clone in the LRU cache for instant frame stepping.
+    try {
+      const cacheCopy = await createImageBitmap(bitmap);
+      cacheDecodedFrame(clampedIndex, {
+        timestamp: sample.timestamp,
+        width,
+        height,
+        byteSize: width * height * 4,
+        bitmap: cacheCopy,
+      });
+    } catch {
+      // Cache is purely an optimization; continue cleanly if copy fails.
     }
 
     post(

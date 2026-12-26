@@ -1,8 +1,17 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TrackedPoint } from '../tracking/types';
 import { isIrregularGap } from '../video/frameTiming';
 import type { FilmstripThumbnail, FrameEntry, TimingSummary } from '../video/types';
 import { formatDeltaMs, formatTimestampMs } from '../video/validation';
+import {
+  IconChevron,
+  IconPause,
+  IconPlay,
+  IconSkipEnd,
+  IconSkipStart,
+  IconStepBack,
+  IconStepForward,
+} from './Icons';
 
 interface TimelineProps {
   readonly frames: readonly FrameEntry[];
@@ -18,9 +27,9 @@ interface TimelineProps {
 }
 
 const TRACK_SVG_WIDTH = 1000;
-const GAP_SVG_HEIGHT = 38;
-const CONF_SVG_HEIGHT = 12;
-const PLAYHEAD_SVG_HEIGHT = 56;
+const GAP_SVG_HEIGHT = 36;
+const CONF_SVG_HEIGHT = 10;
+const PLAYHEAD_SVG_HEIGHT = 54;
 
 export function Timeline({
   frames,
@@ -34,6 +43,24 @@ export function Timeline({
   onSelectIndex,
   onTogglePlay,
 }: TimelineProps) {
+  const filmstripWrapRef = useRef<HTMLDivElement | null>(null);
+  const [stripWidth, setStripWidth] = useState(760);
+
+  useEffect(() => {
+    const el = filmstripWrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const update = () => {
+      const next = Math.round(el.clientWidth);
+      if (next > 0) setStripWidth(next);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const totalFrames = frames.length;
   const currentFrame = frames[currentIndex];
   const lastIndex = Math.max(0, totalFrames - 1);
@@ -47,9 +74,27 @@ export function Timeline({
         key: `${item.frameIndex}-${item.timestamp}`,
         url: URL.createObjectURL(item.blob),
         frameIndex: item.frameIndex,
+        aspect: item.width / Math.max(1, item.height),
       })),
     [filmstrip],
   );
+
+  // Pick only as many thumbnails as fit cleanly without horizontal cropping/slivers.
+  const visibleThumbnails = useMemo(() => {
+    if (thumbnailUrls.length === 0) return [];
+    const aspect = thumbnailUrls[0]!.aspect || 16 / 9;
+    const targetThumbWidth = Math.max(46, Math.round(PLAYHEAD_SVG_HEIGHT * aspect));
+    const maxCount = Math.max(3, Math.min(thumbnailUrls.length, Math.floor(stripWidth / targetThumbWidth)));
+    if (maxCount >= thumbnailUrls.length) {
+      return thumbnailUrls;
+    }
+    const chosen: typeof thumbnailUrls = [];
+    for (let i = 0; i < maxCount; i += 1) {
+      const idx = Math.round((i / (maxCount - 1)) * (thumbnailUrls.length - 1));
+      chosen.push(thumbnailUrls[idx]!);
+    }
+    return chosen;
+  }, [stripWidth, thumbnailUrls]);
 
   const trackByFrame = useMemo(() => {
     const map = new Map<number, TrackedPoint>();
@@ -67,12 +112,7 @@ export function Timeline({
     };
   }, [thumbnailUrls]);
 
-  const maxGapForScale = Math.max(
-    timing.maxGapMs ?? 1,
-    (timing.medianGapMs ?? 1) * 1.4,
-    1,
-  );
-
+  const maxGapForScale = Math.max(timing.maxGapMs ?? 1, (timing.medianGapMs ?? 1) * 1.4, 1);
   const hasMarkers = trackPoints.length > 0 || refFrameIndex !== null || emptyFrameIndex !== null;
 
   return (
@@ -81,23 +121,23 @@ export function Timeline({
         <div className="transport-group" role="group" aria-label="Playback and stepping">
           <button
             type="button"
-            className="tool-button"
+            className="tool-button icon-only-btn"
             onClick={() => onSelectIndex(0)}
             disabled={currentIndex === 0}
             aria-label="First frame"
             title="First frame (Home)"
           >
-            |◄
+            <IconSkipStart size={15} />
           </button>
           <button
             type="button"
-            className="tool-button"
+            className="tool-button icon-only-btn"
             onClick={() => onSelectIndex(Math.max(0, currentIndex - 1))}
             disabled={currentIndex === 0}
             aria-label="Previous frame"
             title="Previous frame (Left Arrow)"
           >
-            ◄
+            <IconStepBack size={16} />
           </button>
           <button
             type="button"
@@ -106,27 +146,28 @@ export function Timeline({
             aria-pressed={isPlaying}
             disabled={totalFrames < 2}
           >
-            {isPlaying ? 'Pause' : 'Play'}
+            {isPlaying ? <IconPause size={14} /> : <IconPlay size={14} />}
+            <span>{isPlaying ? 'Pause' : 'Play'}</span>
           </button>
           <button
             type="button"
-            className="tool-button"
+            className="tool-button icon-only-btn"
             onClick={() => onSelectIndex(Math.min(lastIndex, currentIndex + 1))}
             disabled={currentIndex >= lastIndex}
             aria-label="Next frame"
             title="Next frame (Right Arrow)"
           >
-            ►
+            <IconStepForward size={16} />
           </button>
           <button
             type="button"
-            className="tool-button"
+            className="tool-button icon-only-btn"
             onClick={() => onSelectIndex(lastIndex)}
             disabled={currentIndex >= lastIndex}
             aria-label="Last frame"
             title="Last frame (End)"
           >
-            ►|
+            <IconSkipEnd size={15} />
           </button>
         </div>
 
@@ -161,9 +202,9 @@ export function Timeline({
       </div>
 
       <div className="scrubber-stack">
-        <div className="filmstrip-wrap">
+        <div ref={filmstripWrapRef} className="filmstrip-wrap">
           <div className="filmstrip-row" aria-hidden="true">
-            {thumbnailUrls.map((thumb) => (
+            {visibleThumbnails.map((thumb) => (
               <img key={thumb.key} src={thumb.url} alt="" className="filmstrip-thumb" />
             ))}
           </div>
@@ -246,6 +287,7 @@ export function Timeline({
                 ? 'Frame spacing (uneven timing detected)'
                 : 'Frame spacing (steady rate)'}
             </span>
+            <IconChevron size={14} className="drawer-chevron" />
           </summary>
           <div className="drawer-body">
             <div className="gap-section">
@@ -286,7 +328,10 @@ export function Timeline({
                     Math.min(GAP_SVG_HEIGHT - 2, (delta / maxGapForScale) * (GAP_SVG_HEIGHT - 6)),
                   );
                   const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
-                  const barWidth = Math.max(2, Math.min(10, TRACK_SVG_WIDTH / Math.max(1, totalFrames) - 1));
+                  const barWidth = Math.max(
+                    2,
+                    Math.min(10, TRACK_SVG_WIDTH / Math.max(1, totalFrames) - 1),
+                  );
                   const irregular = isIrregularGap(delta, timing.medianGapMs);
                   const active = frame.index === currentIndex;
                   return (

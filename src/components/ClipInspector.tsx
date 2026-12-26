@@ -1,3 +1,4 @@
+import { IconChevron } from './Icons';
 import { formatCurveSummary } from '../lab/curves';
 import type { GroundTruthManifest } from '../lab/types';
 import type { ClipMetadata } from '../video/types';
@@ -55,6 +56,7 @@ export function ClipInspector({ metadata, groundTruth, onOpenTestLab }: ClipInsp
             {metadata.displayWidth} × {metadata.displayHeight} · {formatSeconds(metadata.durationSec)} ·{' '}
             {metadata.frameCount} frames
           </span>
+          <IconChevron size={14} className="drawer-chevron" />
         </summary>
         <div className="drawer-body">
           <dl className="inspector-list">
