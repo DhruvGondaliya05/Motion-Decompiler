@@ -2656,6 +2656,214 @@ input {
   color: var(--ink);
 }
 
+/* How it works — 8-step interactive optical bench guide */
+
+.guide-main {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.guide-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.guide-index {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px 24px;
+  background-color: var(--canvas);
+  border-bottom: 1px solid var(--rule);
+}
+
+.guide-jump-link {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-decoration: none;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.guide-jump-link:hover {
+  color: var(--ink);
+  background-color: var(--pane);
+  border-color: var(--rule);
+}
+
+.guide-list {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--pane);
+}
+
+.guide-row {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.92fr) minmax(0, 1.08fr);
+  gap: 24px 36px;
+  padding: 26px 24px;
+  border-bottom: 1px solid var(--rule);
+  align-items: center;
+}
+
+.guide-row-last {
+  border-bottom: none;
+}
+
+.guide-step-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.guide-step-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.guide-step-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.guide-step-body {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--ink-2);
+  max-width: 56ch;
+}
+
+.guide-visual {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background-color: var(--canvas);
+  min-width: 0;
+}
+
+.guide-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.guide-slider-label {
+  font-size: 0.78rem;
+  font-weight: 550;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.guide-range {
+  flex: 1 1 140px;
+  min-width: 110px;
+  accent-color: var(--measured);
+  cursor: pointer;
+}
+
+.guide-dual-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+}
+
+.guide-slider-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.guide-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border: 1px solid var(--rule-soft);
+  border-radius: 6px;
+  background-color: var(--pane);
+}
+
+.guide-svg-heatmap {
+  background-color: var(--well);
+}
+
+.guide-svg-interactive {
+  touch-action: none;
+}
+
+.guide-bar-normal {
+  fill: var(--gap-bar);
+  cursor: pointer;
+}
+
+.guide-bar-warn {
+  fill: var(--fitted);
+  cursor: pointer;
+}
+
+.guide-bar-winner {
+  fill: var(--measured);
+}
+
+.guide-bar-active {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.guide-peak-ring {
+  fill: none;
+  stroke: var(--fitted);
+  stroke-width: 2.2;
+}
+
+.guide-peak-drop {
+  stroke: var(--fitted);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+}
+
+.guide-swatch-frame {
+  stroke: var(--rule);
+  stroke-width: 1.2;
+}
+
+.guide-math-op {
+  fill: var(--ink-2);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.guide-handle-arm {
+  stroke: var(--measured);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+  opacity: 0.75;
+}
+
+.guide-handle-dot {
+  fill: var(--measured);
+  stroke: var(--pane);
+  stroke-width: 2;
+  cursor: grab;
+}
+
 /* Reduced motion */
 
 @media (prefers-reduced-motion: reduce) {
@@ -2701,6 +2909,16 @@ input {
 
   .truth-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .guide-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 20px 18px;
+  }
+
+  .guide-index {
+    padding: 10px 18px;
   }
 }
 
@@ -2767,5 +2985,17 @@ input {
 
   .truth-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .guide-dual-sliders {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .guide-index {
+    padding: 10px 14px;
+  }
+
+  .guide-row {
+    padding: 18px 14px;
   }
 }

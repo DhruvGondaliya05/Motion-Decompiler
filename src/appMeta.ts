@@ -10,8 +10,8 @@ export const APP_TAGLINE =
   'Measure a UI animation from a short screen recording and turn it into code, right in your browser.';
 
 export const CURRENT_MILESTONE: MilestoneSummary = {
-  number: 6,
-  title: 'GSAP, Motion, and JSON export',
+  number: 7,
+  title: 'How it works guide and accuracy table',
   status: 'done',
 };
 
@@ -22,8 +22,8 @@ export const MILESTONE_LIST: readonly MilestoneSummary[] = [
   { number: 3, title: 'Position tracking and manual correction', status: 'done' },
   { number: 4, title: 'Curve fitting, graph, overlay, and CSS export', status: 'done' },
   { number: 5, title: 'Scale and opacity measurement', status: 'done' },
+  { number: 6, title: 'GSAP, Motion, and JSON export', status: 'done' },
   CURRENT_MILESTONE,
-  { number: 7, title: 'How it works guide and accuracy table', status: 'next' },
 ];
 
 export function formatMilestoneLabel(milestone: MilestoneSummary): string {

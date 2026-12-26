@@ -3,6 +3,7 @@ import { APP_NAME } from './appMeta';
 import { ClipInspector } from './components/ClipInspector';
 import { CurveGraphPanel } from './components/CurveGraphPanel';
 import { ExportPanel } from './components/ExportPanel';
+import { HowItWorksScreen } from './components/HowItWorksScreen';
 import { StartScreen } from './components/StartScreen';
 import { TestLabScreen } from './components/TestLabScreen';
 import { Timeline } from './components/Timeline';
@@ -26,13 +27,15 @@ import type { LoadedClipData } from './video/types';
 import { validateVideoFile } from './video/validation';
 import { VideoDecoderClient, type LoadProgress } from './video/workerClient';
 
-type RouteId = 'viewer' | 'test-lab';
+type RouteId = 'viewer' | 'how-it-works' | 'test-lab';
 
 function readRouteFromHash(): RouteId {
   if (typeof window === 'undefined') {
     return 'viewer';
   }
-  return window.location.hash === '#/test-lab' ? 'test-lab' : 'viewer';
+  if (window.location.hash === '#/test-lab') return 'test-lab';
+  if (window.location.hash === '#/how-it-works') return 'how-it-works';
+  return 'viewer';
 }
 
 function readSystemPrefersDark(): boolean {
@@ -145,7 +148,12 @@ export function App() {
       setIsPlaying(false);
       setIsScrubbing(false);
     }
-    const targetHash = nextRoute === 'test-lab' ? '#/test-lab' : '#/';
+    const targetHash =
+      nextRoute === 'test-lab'
+        ? '#/test-lab'
+        : nextRoute === 'how-it-works'
+          ? '#/how-it-works'
+          : '#/';
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
@@ -650,6 +658,14 @@ export function App() {
               <button
                 type="button"
                 className="nav-tab"
+                aria-current={route === 'how-it-works' ? 'page' : undefined}
+                onClick={() => navigate('how-it-works')}
+              >
+                How it works
+              </button>
+              <button
+                type="button"
+                className="nav-tab"
                 aria-current={route === 'test-lab' ? 'page' : undefined}
                 onClick={() => navigate('test-lab')}
               >
@@ -696,6 +712,18 @@ export function App() {
 
       {route === 'test-lab' ? (
         <TestLabScreen onOpenGeneratedClip={handleOpenGeneratedClip} />
+      ) : route === 'how-it-works' ? (
+        <HowItWorksScreen
+          clip={clip}
+          motionFit={motionFit}
+          activeAxisFit={activeAxisFit}
+          isGeneratingSample={isGeneratingSample}
+          onTrySample={() => {
+            navigate('viewer');
+            void handleTrySample();
+          }}
+          onOpenWorkspace={() => navigate('viewer')}
+        />
       ) : clip && currentFrame ? (
         <main className="workspace-main">
           <div className="workspace-grid">
