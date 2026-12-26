@@ -6,9 +6,9 @@ A browser-only tool that turns a short screen recording of a UI animation into m
 
 ## Status
 
-**Milestone 0 (project setup):** Placeholder page, strict TypeScript checks, automated tests, Content-Security-Policy, and GitHub Pages deployment pipeline.
+**Milestone 1 (load and frame viewer):** Drop an MP4, MOV, or WebM recording to decode frames inside a Web Worker with Mediabunny/WebCodecs, view exact presentation timestamps, detect uneven frame gaps (variable frame rate), respect rotation metadata, and step through every frame by mouse or keyboard.
 
-Video loading, tracking, curve fitting, and code export come in later milestones. See [SPEC.md](./SPEC.md) for the full plan and [docs/learn/00-setup.md](./docs/learn/00-setup.md) for a plain-English walkthrough of Milestone 0.
+Sample clip generation (Test Lab), element tracking, curve fitting, and code export come in Milestones 2–7. See [SPEC.md](./SPEC.md) and [docs/learn/01-frames-and-timestamps.md](./docs/learn/01-frames-and-timestamps.md).
 
 ## Run locally
 
@@ -17,13 +17,14 @@ npm ci
 npm run dev
 ```
 
-Run checks and build the production site:
+Run checks, build, and browser end-to-end tests:
 
 ```bash
 npm run typecheck
 npm test
 npm run build
-npm run preview
+npx playwright install chromium
+npm run test:e2e
 ```
 
 ## Privacy
