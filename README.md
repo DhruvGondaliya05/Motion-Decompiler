@@ -2,7 +2,7 @@
 
 A browser-only tool that turns a short screen recording of a UI animation into measured motion data and code, with no uploads or API keys.
 
-**Live site (once GitHub Pages is enabled):** https://dhruvgondaliya05.github.io/Motion-Decompiler/
+**Live site:** https://dhruvgondaliya05.github.io/Motion-Decompiler/
 
 ## Status
 
@@ -28,7 +28,7 @@ npm run preview
 
 ## Privacy
 
-Everything runs locally in your browser. The production build includes a strict Content-Security-Policy that blocks network requests to other origins.
+Everything runs locally in your browser. The production build includes a strict Content-Security-Policy that blocks network requests to other origins (`blob:` is allowed only for local in-memory files created inside your browser, such as dropped videos and background workers).
 
 ## How it was built
 

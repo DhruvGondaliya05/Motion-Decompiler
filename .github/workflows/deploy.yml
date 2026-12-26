@@ -3,12 +3,12 @@ name: Check, build, and deploy to GitHub Pages
 on:
   push:
     branches: ['main']
+  pull_request:
+    branches: ['main']
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: 'pages'
@@ -37,21 +37,25 @@ jobs:
         run: npm test
 
       - name: Build production site
-        run: npm run build
+        run: npx vite build
 
-      - name: Verify CSP and GitHub Pages subpath in built HTML
-        run: |
-          grep -q 'http-equiv="Content-Security-Policy"' dist/index.html
-          grep -q '/Motion-Decompiler/assets/' dist/index.html
+      - name: Verify CSP, subpath, favicon, and zero external URLs
+        run: npm run verify:dist
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
           path: ./dist
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

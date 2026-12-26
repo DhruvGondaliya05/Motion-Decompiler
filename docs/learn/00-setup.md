@@ -18,9 +18,10 @@ flowchart LR
 - **Repository basics:** `.gitignore` (so video files, secrets, and installed packages are never accidentally committed), `LICENSE` (MIT License with `Copyright (c) 2026 Dhruv Gondaliya`), and an initial `README.md`.
 - **Minimal web app:** React (draws the interface), Vite (the **bundler** that turns source files into browser-ready files), and **strict TypeScript** (checks data types before the app runs so simple mistakes are caught early).
 - **Locked dependency versions:** `package-lock.json` pins exact package versions so GitHub builds the exact same site as your computer.
-- **One automated unit test:** Vitest checks our small `appMeta.ts` helper to prove tests actually run.
-- **Strict privacy rule (CSP):** A **Content-Security-Policy** tag is injected into the built site so the browser itself blocks network requests to other websites.
-- **Automated publishing:** `.github/workflows/deploy.yml` tells GitHub Actions to run type checks, tests, the build, and a Pages deployment on every push to `main`.
+- **Automated unit tests:** Vitest checks our milestone list helper (`appMeta.ts`), theme preference logic (`theme.ts`), and Content-Security-Policy builder (`security.ts`).
+- **Strict privacy rule (CSP):** A **Content-Security-Policy** tag is injected into the built site so the browser itself blocks network requests to other websites. (`blob:` is allowed strictly for local in-memory data created by your own browser tab, needed later for dropped videos and workers.)
+- **Output check script:** `scripts/verify-dist.mjs` inspects the built `dist/index.html` after every build to confirm the CSP directives are intact, no unsafe script/style keywords or external URLs slipped in, asset paths use `/Motion-Decompiler/`, and `favicon.svg` exists.
+- **Automated publishing:** `.github/workflows/deploy.yml` tells GitHub Actions to run checks on pushes and pull requests to `main`, and deploy to GitHub Pages on pushes to `main` with least-privilege permissions (only the `deploy` job can publish).
 
 ## Why do this before building features?
 
