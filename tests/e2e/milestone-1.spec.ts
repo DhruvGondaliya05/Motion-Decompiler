@@ -181,15 +181,20 @@ test('Milestone 1: Start screen, invalid file guard, and frame-accurate VFR step
     buffer: webmBuffer,
   });
 
-  await expect(page.getByTestId('frame-counter')).toHaveText(`1 / ${UNEVEN_TIMESTAMPS_SEC.length}`, {
-    timeout: 15_000,
-  });
+  // Clips now open on the last frame (usually at rest), then press Home to inspect frame 1.
+  await expect(page.getByTestId('frame-counter')).toHaveText(
+    `${UNEVEN_TIMESTAMPS_SEC.length} / ${UNEVEN_TIMESTAMPS_SEC.length}`,
+    { timeout: 15_000 },
+  );
   await expect(page.getByTestId('timing-badge')).toHaveText('Variable rate');
+  await expect(page.getByText('Decoding frame…')).toHaveCount(0);
+  await page.keyboard.press('Home');
+  await expect(page.getByTestId('frame-counter')).toHaveText(`1 / ${UNEVEN_TIMESTAMPS_SEC.length}`);
   await expect(page.getByTestId('frame-delta')).toHaveText('first frame');
 
   // Wait for first frame pixels to render on the canvas.
   const canvas = page.locator('canvas.stage-canvas');
-  await expect(page.getByText('Decoding frame…')).toHaveCount(0);
+  await expect(page.getByText('Decoding…')).toHaveCount(0);
   const frame0Shot = await canvas.screenshot();
   await page.screenshot({ path: 'test-results/m1-workspace-light.png', fullPage: true });
 

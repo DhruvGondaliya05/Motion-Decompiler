@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RgbFrame } from './image';
+import { buildBackgroundMask, type RgbFrame } from './image';
 import {
   measureOpacityAt,
   resizeTemplateBilinear,
@@ -127,5 +127,42 @@ describe('scale and opacity measurement', () => {
 
     // Identical reference and background -> unmeasurable -> returns null (never NaN).
     expect(measureOpacityAt(empty, empty, empty, refBox, 140, 80, 1, null)).toBeNull();
+  });
+
+  it('locks onto scale 1.000 without shrinking bias on a masked bright card over dark background', () => {
+    const empty = makeSolidFrame(320, 220, [69, 72, 80]);
+    const ref = makeSolidFrame(320, 220, [69, 72, 80]);
+    drawScaledCard(ref, 160, 110, 220, 130, 1, 1);
+    const refBox = { x: 48, y: 43, width: 224, height: 134 };
+    const { mask } = buildBackgroundMask(ref, empty, refBox, DEFAULT_TRACKING_CONFIG.maskColorThreshold);
+
+    const restMatch = trackPositionAndScale(
+      ref,
+      ref,
+      refBox,
+      mask,
+      160,
+      110,
+      0.985,
+      DEFAULT_TRACKING_CONFIG,
+      { emptyFrame: empty },
+    );
+    expect(Math.abs(restMatch.scale - 1.0)).toBeLessThanOrEqual(0.003);
+    expect(restMatch.score).toBeGreaterThanOrEqual(0.995);
+
+    const shrunk = makeSolidFrame(320, 220, [69, 72, 80]);
+    drawScaledCard(shrunk, 160, 110, 220, 130, 0.85, 1);
+    const shrunkMatch = trackPositionAndScale(
+      shrunk,
+      ref,
+      refBox,
+      mask,
+      160,
+      110,
+      0.9,
+      DEFAULT_TRACKING_CONFIG,
+      { emptyFrame: empty },
+    );
+    expect(Math.abs(shrunkMatch.scale - 0.85)).toBeLessThanOrEqual(0.01);
   });
 });

@@ -3,10 +3,12 @@ import { computePositionErrorSummary } from './errorMetrics';
 import {
   buildBackgroundMask,
   buildTemplatePyramid,
+  detectInvisibleFrames,
   extractTemplatePatch,
   measurePatchDetail,
   type RgbFrame,
 } from './image';
+import { trackPositionAndScale } from './scaleOpacity';
 import { DEFAULT_TRACKING_CONFIG, type TrackedPoint } from './types';
 import { computeZnccAt, parabolicOffset, predictNextCenter, trackElementInFrame } from './zncc';
 import type { GroundTruthManifest } from '../lab/types';
@@ -227,8 +229,142 @@ describe('RGB ZNCC tracking math', () => {
     };
     const summary = computePositionErrorSummary(points, manifest)!;
     expect(summary.matchedFrames).toBe(2);
-    expect(summary.avgErrorPx).toBeCloseTo(0.55, 2);
-    expect(summary.worstErrorPx).toBeCloseTo(0.6, 2);
+    // Movement-relative scoring removes frame 0's (+0.3, +0.4) box offset -> frame 0 = 0.0, frame 1 = 0.50.
+    expect(summary.avgErrorPx).toBeCloseTo(0.25, 2);
+    expect(summary.worstErrorPx).toBeCloseTo(0.5, 2);
     expect(summary.passedTarget).toBe(true);
+  });
+
+  it('detects invisible frames for fade-in clips without an empty frame and ignores screen exits', () => {
+    const fadeInPts: TrackedPoint[] = Array.from({ length: 40 }, (_, i) => ({
+      frameIndex: i,
+      timestamp: i / 60,
+      x: 320,
+      y: 240,
+      scale: 1,
+      opacity: null,
+      confidence: i < 25 ? 0.1 : 0.98,
+      status: i === 39 ? 'reference' : i < 25 ? 'low-confidence' : 'tracked',
+      usedFullFrameSearch: false,
+      visibleFraction: 1,
+    }));
+    const fadeRatios = new Map<number, number>();
+    for (let i = 0; i < 25; i += 1) fadeRatios.set(i, 0.03);
+
+    expect(detectInvisibleFrames(fadeInPts, fadeRatios, null)).toEqual(
+      Array.from({ length: 25 }, (_, i) => i),
+    );
+    expect(detectInvisibleFrames(fadeInPts, fadeRatios, 0)).toEqual([]);
+
+    const exitPts: TrackedPoint[] = Array.from({ length: 60 }, (_, i) => ({
+      frameIndex: i,
+      timestamp: i / 60,
+      x: i < 30 ? 320 + i * 10 : 552,
+      y: 180,
+      scale: 1,
+      opacity: null,
+      confidence: i >= 35 ? 0.12 : 0.98,
+      status: i === 0 ? 'reference' : i >= 35 ? 'low-confidence' : i >= 30 ? 'partial-edge' : 'tracked',
+      usedFullFrameSearch: false,
+      visibleFraction: i >= 30 && i < 35 ? 0.65 : 1,
+    }));
+    const exitRatios = new Map<number, number>();
+    for (let i = 35; i < 60; i += 1) exitRatios.set(i, 0.02);
+    expect(detectInvisibleFrames(exitPts, exitRatios, null)).toEqual([]);
+  });
+
+  it('tracks 1920x1080 frames accurately within strict speed budgets', () => {
+    const ref = makeFrame(1920, 1080, [231, 233, 238]);
+    drawPatternCard(ref, 1240, 450, 280, 180);
+    const refBox = { x: 1236, y: 446, width: 288, height: 188 };
+    const tpl = extractTemplatePatch(ref, refBox);
+    const pyr = buildTemplatePyramid(tpl, DEFAULT_TRACKING_CONFIG.pyramidMinDim, DEFAULT_TRACKING_CONFIG.maxPyramidLevel);
+
+    const moved = makeFrame(1920, 1080, [231, 233, 238]);
+    drawPatternCard(moved, 1240 - 42, 450 + 18, 280, 180);
+    const t0 = performance.now();
+    const posMatch = trackElementInFrame(moved, pyr, 1380, 540, DEFAULT_TRACKING_CONFIG);
+    const posElapsed = performance.now() - t0;
+
+    expect(Math.hypot(posMatch.centerX - (1380 - 42), posMatch.centerY - (540 + 18))).toBeLessThanOrEqual(0.25);
+    expect(posElapsed).toBeLessThan(40);
+
+    const t1 = performance.now();
+    const scaleMatch = trackPositionAndScale(moved, ref, refBox, null, 1380, 540, 1.0, DEFAULT_TRACKING_CONFIG);
+    const scaleElapsed = performance.now() - t1;
+
+    expect(Math.hypot(scaleMatch.centerX - (1380 - 42), scaleMatch.centerY - (540 + 18))).toBeLessThanOrEqual(0.25);
+    expect(Math.abs(scaleMatch.scale - 1.0)).toBeLessThanOrEqual(0.005);
+    expect(scaleElapsed).toBeLessThan(120);
+  });
+
+  it('scores practice clips by movement rather than box-draw offset while still catching real drift', () => {
+    const manifest: GroundTruthManifest = {
+      schemaVersion: 1,
+      caseId: 'offset-test',
+      title: 'Offset Test',
+      category: 'curves',
+      curve: { type: 'linear' },
+      t0Sec: 0,
+      activeDurationSec: 0.4,
+      totalDurationSec: 0.4,
+      leadInSec: 0,
+      leadOutSec: 0,
+      from: { x: 100, y: 120, scale: 0.5, opacity: 1 },
+      to: { x: 300, y: 180, scale: 1.0, opacity: 1 },
+      elementWidth: 80,
+      elementHeight: 60,
+      background: 'clean',
+      timingMode: 'constant',
+      targetFps: 60,
+      emptyBackgroundFrameIndex: null,
+      encoded: {
+        fileName: 't.mp4',
+        containerFormat: 'MP4',
+        mimeType: 'video/mp4',
+        codec: 'avc',
+        width: 640,
+        height: 360,
+        fileSizeBytes: 100,
+        targetBitrate: 1000,
+      },
+      frames: Array.from({ length: 11 }, (_, i) => {
+        const u = i / 10;
+        return {
+          index: i,
+          timestamp: u * 0.4,
+          x: 100 + 200 * u,
+          y: 120 + 60 * u,
+          scale: 0.5 + 0.5 * u,
+          opacity: 1,
+          progress: u,
+        };
+      }),
+    };
+
+    // Constant box-draw offset (+14, -9) at reference frame (index 10, scale 1.0), scaled cleanly over motion.
+    const offsetPts: TrackedPoint[] = manifest.frames.map((f, i) => ({
+      frameIndex: i,
+      timestamp: f.timestamp,
+      x: f.x + 14 * (f.scale / 1.0) + (i % 2 === 0 ? 0.04 : -0.04),
+      y: f.y - 9 * (f.scale / 1.0),
+      scale: f.scale,
+      opacity: null,
+      confidence: 0.99,
+      status: i === 10 ? 'reference' : 'tracked',
+      usedFullFrameSearch: false,
+      visibleFraction: 1,
+    }));
+    const offsetSummary = computePositionErrorSummary(offsetPts, manifest)!;
+    expect(offsetSummary.worstErrorPx).toBeLessThanOrEqual(0.15);
+    expect(offsetSummary.passedTarget).toBe(true);
+
+    // Real 1.5 px tracking drift must STILL fail against the unchanged 1.0 px target.
+    const driftedPts: TrackedPoint[] = offsetPts.map((pt, i) =>
+      i === 4 ? { ...pt, x: pt.x + 1.5 } : pt,
+    );
+    const driftSummary = computePositionErrorSummary(driftedPts, manifest)!;
+    expect(driftSummary.passedTarget).toBe(false);
+    expect(driftSummary.worstErrorPx).toBeGreaterThan(1.0);
   });
 });

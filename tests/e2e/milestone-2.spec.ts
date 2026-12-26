@@ -33,15 +33,17 @@ test('Milestone 2: Try a sample and Test Lab clip generator end to end', async (
   await expect(page.getByTestId('ground-truth-badge')).toContainText('spring · k=300, c=14, m=1');
   await expect(page.getByText('Decoding frame…')).toHaveCount(0);
 
+  // Opens on the last frame where the card rests clearly.
+  await expect(page.getByTestId('frame-counter')).toHaveText(/^(\d+) \/ \1$/);
   const viewerCanvas = page.locator('canvas.stage-canvas');
-  const firstFrame = await viewerCanvas.screenshot();
-  await page.keyboard.press('Shift+ArrowRight');
-  await page.keyboard.press('Shift+ArrowRight');
-  await page.keyboard.press('Shift+ArrowRight');
-  await page.keyboard.press('Shift+ArrowRight');
+  const lastFrame = await viewerCanvas.screenshot();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
   await expect(page.getByText('Decoding…')).toHaveCount(0);
-  const laterFrame = await viewerCanvas.screenshot();
-  expect(Buffer.compare(firstFrame, laterFrame)).not.toBe(0);
+  const earlierFrame = await viewerCanvas.screenshot();
+  expect(Buffer.compare(lastFrame, earlierFrame)).not.toBe(0);
   await page.screenshot({ path: 'test-results/m2-sample-viewer-light.png', fullPage: true });
 
   // 2. Navigate to Test Lab, confirm all 16 cases render, preview spring & uneven cases.

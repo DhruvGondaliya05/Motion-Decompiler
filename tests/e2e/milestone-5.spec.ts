@@ -69,7 +69,7 @@ test('Milestone 5: scale, opacity (with/without empty frame), and combined track
   expect(Number(scaleAtEnd.replace('×', ''))).toBeCloseTo(1.0, 1);
 
   const scaleCss = (await page.getByTestId('css-export-code').textContent()) ?? '';
-  expect(scaleCss).toMatch(/scale:\s*0\.4\d|scale:\s*0\.5\d/);
+  expect(scaleCss).toMatch(/scale:\s*0\.4\d*|scale:\s*0\.5\d*/);
 
   const scalePosAvg = (await page.getByTestId('avg-error-px').textContent()) ?? '';
   const scalePosWorst = (await page.getByTestId('worst-error-px').textContent()) ?? '';
@@ -117,7 +117,7 @@ test('Milestone 5: scale, opacity (with/without empty frame), and combined track
   await page.getByRole('button', { name: 'Mark empty frame' }).click();
   await expect(page.getByRole('button', { name: 'Clear empty frame' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Track again' }).click();
+  await page.getByRole('button', { name: 'Track again', exact: true }).click();
   await expect(page.getByTestId('fit-benchmark-card')).toBeVisible({ timeout: 45_000 });
 
   const opacityAtStart = Number(

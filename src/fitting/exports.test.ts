@@ -3,6 +3,7 @@ import { evaluateCubicBezier, evaluateSpring } from '../lab/curves';
 import type { TrackedPoint, TrackingResult } from '../tracking/types';
 import type { ClipMetadata } from '../video/types';
 import { fitTrackedMotion } from './fit';
+import { buildCssExport } from './cssExport';
 import { buildGsapExport, buildGsapSvgPath } from './gsapExport';
 import { buildJsonExport } from './jsonExport';
 import { buildMotionExport, resolveMotionTransition } from './motionExport';
@@ -143,6 +144,7 @@ describe('GSAP, Motion, and JSON exporters', () => {
       medianConfidence: 0.98,
       lowConfidenceFrameIndices: [],
       lowOpacityFrameIndices: [],
+      invisibleCandidateFrameIndices: [],
       fullFrameFallbackCount: 0,
     };
 
@@ -175,5 +177,69 @@ describe('GSAP, Motion, and JSON exporters', () => {
     expect(parsed.measurements).toHaveLength(pts.length);
     expect(parsed.measurements.every((m) => m.opacity === null)).toBe(true);
     expect(parsed.error.vsGroundTruth).toBeNull();
+  });
+
+  it('labels CSS, GSAP, Motion, and JSON exports as PARTIAL when motion ends off screen', () => {
+    const exitPts: TrackedPoint[] = Array.from({ length: 80 }, (_, i) => {
+      const t = i / 60;
+      const u = Math.max(0, Math.min(1, (t - 0.4) / 0.5));
+      const p = evaluateCubicBezier(u, 0.42, 0, 1, 1);
+      const isLost = i >= 48;
+      const isPartialEdge = i >= 42 && i < 48;
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x: isLost ? 550 : Math.min(628, 320 + p * 520),
+        y: 180,
+        scale: 1,
+        opacity: null,
+        confidence: isLost ? 0.1 : 0.99,
+        status: isLost ? 'low-confidence' : isPartialEdge ? 'partial-edge' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: isLost ? 0.8 : isPartialEdge ? 0.7 : 1,
+      };
+    });
+
+    const motion = fitTrackedMotion(exitPts);
+    const settings = { recordingScale: 1 as const, slowMoFactor: 1 as const };
+    const css = buildCssExport(motion, 'bezier', settings);
+    const gsap = buildGsapExport(motion, 'bezier', settings);
+    const mot = buildMotionExport(motion, 'bezier', settings);
+    const trackingResult: TrackingResult = {
+      refFrameIndex: 0,
+      refBox: { x: 208, y: 113, width: 224, height: 134 },
+      emptyFrameIndex: null,
+      trackScale: false,
+      maskKeptFraction: null,
+      points: exitPts,
+      elapsedMs: 100,
+      minConfidence: 0.1,
+      medianConfidence: 0.99,
+      lowConfidenceFrameIndices: exitPts.filter((p) => p.status === 'low-confidence').map((p) => p.frameIndex),
+      lowOpacityFrameIndices: [],
+      invisibleCandidateFrameIndices: [],
+      fullFrameFallbackCount: 0,
+    };
+    const json = JSON.parse(
+      buildJsonExport({
+        metadata: DUMMY_META,
+        trackingResult,
+        motion,
+        activeAxis: motion.primary!,
+        selectedChoice: 'bezier',
+        settings,
+        groundTruth: null,
+      }),
+    ) as { fit: { isPartial?: boolean; endNotVisible?: boolean; partialReason?: string | null } };
+
+    expect(css.code).toContain('PARTIAL');
+    expect(css.preview.label).toContain('Partial');
+    expect(gsap.code).toContain('PARTIAL');
+    expect(gsap.preview.label).toContain('Partial');
+    expect(mot.code).toContain('PARTIAL');
+    expect(mot.preview.label).toContain('Partial');
+    expect(json.fit.isPartial).toBe(true);
+    expect(json.fit.endNotVisible).toBe(true);
+    expect(typeof json.fit.partialReason).toBe('string');
   });
 });

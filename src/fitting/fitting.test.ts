@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { getTestCaseById } from '../lab/cases';
-import { evaluateCaseAtTime, generateFrameTimestamps, getTotalDurationSec } from '../lab/curves';
+import {
+  evaluateCaseAtTime,
+  evaluateCubicBezier,
+  generateFrameTimestamps,
+  getTotalDurationSec,
+} from '../lab/curves';
 import type { TrackedPoint } from '../tracking/types';
 import { buildCssExport } from './cssExport';
 import { fitSingleAxis, fitTrackedMotion } from './fit';
@@ -153,6 +158,10 @@ describe('curve fitting pipeline', () => {
         scaleAxis: null,
         opacityAxis: null,
         combinedCurveDiffPct: null,
+        isPartial: false,
+        endNotVisible: false,
+        startNotVisible: false,
+        partialReason: null,
         notes: [],
       },
       'spring',
@@ -184,5 +193,89 @@ describe('curve fitting pipeline', () => {
     const xyCss = buildCssExport(xyFit, 'bezier', { recordingScale: 1, slowMoFactor: 1 });
     expect(xyCss.code).toContain('.motion-x');
     expect(xyCss.code).toContain('.motion-y');
+  });
+
+  it('flags exit-off-screen tracks as partial with endNotVisible and leaves settled tracks complete', () => {
+    // Matches test-exit.webm: x moves 320 -> 628 over F25..F48 (partial-edge F43..F48), then lost F49..F96.
+    const exitPoints: TrackedPoint[] = Array.from({ length: 96 }, (_, i) => {
+      const t = i / 60;
+      const u = Math.max(0, Math.min(1, (t - 0.4) / 0.5));
+      const p = evaluateCubicBezier(u, 0.42, 0, 1, 1);
+      const rawX = 320 + p * 520;
+      const isLost = i >= 48;
+      const isPartialEdge = i >= 42 && i < 48;
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x: isLost ? 552 : Math.min(628, rawX),
+        y: 180,
+        scale: 1,
+        opacity: null,
+        confidence: isLost ? 0.15 : isPartialEdge ? 0.96 : 0.998,
+        status: isLost ? 'low-confidence' : isPartialEdge ? 'partial-edge' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: isLost ? 0.89 : isPartialEdge ? 0.93 - (i - 42) * 0.075 : 1,
+      };
+    });
+
+    const exitFit = fitTrackedMotion(exitPoints);
+    expect(exitFit.endNotVisible).toBe(true);
+    expect(exitFit.isPartial).toBe(true);
+    expect(exitFit.partialReason).toMatch(/end.*(not|isn't) visible|lost while still moving/i);
+
+    // Control clip: settles cleanly at rest inside frame for 15 frames before disappearing.
+    const settledPoints: TrackedPoint[] = Array.from({ length: 80 }, (_, i) => {
+      const t = i / 60;
+      const u = Math.max(0, Math.min(1, (t - 0.2) / 0.4));
+      const p = evaluateCubicBezier(u, 0.25, 0.1, 0.25, 1);
+      const isLost = i >= 55;
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x: isLost ? 120 : 140 + p * 300,
+        y: 180,
+        scale: 1,
+        opacity: null,
+        confidence: isLost ? 0.1 : 0.998,
+        status: isLost ? 'low-confidence' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: 1,
+      };
+    });
+
+    const settledFit = fitTrackedMotion(settledPoints);
+    expect(settledFit.endNotVisible).toBe(false);
+    expect(settledFit.isPartial).toBe(false);
+  });
+
+  it('recovers hidden fade-in start scale and duration from synced opacity curve', () => {
+    // Matches test-fade-scale.webm: scale 0.8 -> 1, opacity 0 -> 1, t0 = 0.4s, dur = 0.3s, bezier(0,0,0.58,1).
+    const pts: TrackedPoint[] = Array.from({ length: 96 }, (_, i) => {
+      const t = i / 60;
+      const u = Math.max(0, Math.min(1, (t - 0.4) / 0.3));
+      const p = evaluateCubicBezier(u, 0, 0, 0.58, 1);
+      const opacity = p;
+      const scale = 0.8 + 0.2 * p;
+      const hidden = i < 25;
+      return {
+        frameIndex: i,
+        timestamp: t,
+        x: 320,
+        y: 240,
+        scale: hidden ? 0.84 : scale,
+        opacity: hidden ? 0 : opacity,
+        confidence: hidden ? 0 : 0.995,
+        status: i === 95 ? 'reference' : hidden ? 'low-opacity' : 'tracked',
+        usedFullFrameSearch: false,
+        visibleFraction: 1,
+      };
+    });
+
+    const fit = fitTrackedMotion(pts);
+    expect(fit.scaleAxis).not.toBeNull();
+    expect(fit.opacityAxis).not.toBeNull();
+    expect(Math.abs(fit.scaleAxis!.prepared.startValue - 0.8)).toBeLessThanOrEqual(0.01);
+    expect(Math.abs(fit.scaleAxis!.prepared.endValue - 1.0)).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(fit.scaleAxis!.bezier.durationSec * 1000 - 300)).toBeLessThanOrEqual(16.7);
   });
 });
