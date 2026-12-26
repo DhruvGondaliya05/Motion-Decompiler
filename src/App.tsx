@@ -1,12 +1,9 @@
-import { useEffect, useState } from 'react';
-import {
-  APP_NAME,
-  APP_TAGLINE,
-  CURRENT_MILESTONE,
-  MILESTONE_LIST,
-  formatMilestoneLabel,
-  formatMilestoneStatus,
-} from './appMeta';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { APP_NAME, CURRENT_MILESTONE } from './appMeta';
+import { ClipInspector } from './components/ClipInspector';
+import { StartScreen } from './components/StartScreen';
+import { Timeline } from './components/Timeline';
+import { VideoStage } from './components/VideoStage';
 import {
   THEME_OPTIONS,
   loadThemePreference,
@@ -14,6 +11,10 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from './theme';
+import { findNearestFrameIndex, stepFrameIndex } from './video/frameTiming';
+import type { LoadedClipData } from './video/types';
+import { validateVideoFile } from './video/validation';
+import { VideoDecoderClient, type LoadProgress } from './video/workerClient';
 
 function readSystemPrefersDark(): boolean {
   return (
@@ -27,24 +28,47 @@ function getBrowserStorage() {
   return typeof window !== 'undefined' ? window.localStorage : undefined;
 }
 
-// Static schematic illustrating the planned curve view (Milestone 4).
-// Contains no real video measurements.
-const SAMPLE_DOTS: readonly { readonly x: number; readonly y: number }[] = [
-  { x: 40, y: 170 },
-  { x: 67, y: 163 },
-  { x: 91, y: 145 },
-  { x: 115, y: 120 },
-  { x: 143, y: 93 },
-  { x: 178, y: 68 },
-  { x: 224, y: 49 },
-  { x: 292, y: 40 },
-];
-
 export function App() {
   const [preference, setPreference] = useState<ThemePreference>(() =>
     loadThemePreference(getBrowserStorage()),
   );
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(readSystemPrefersDark);
+
+  const clientRef = useRef<VideoDecoderClient | null>(null);
+  const activeBitmapRef = useRef<ImageBitmap | null>(null);
+  const playbackAnchorRef = useRef<{ wallStartMs: number; clipStartSec: number } | null>(null);
+
+  const [clip, setClip] = useState<LoadedClipData | null>(null);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
+  const [isLoadingClip, setIsLoadingClip] = useState(false);
+  const [loadProgress, setLoadProgress] = useState<LoadProgress | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isDecodingFrame, setIsDecodingFrame] = useState(false);
+  const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  const replaceBitmap = useCallback((next: ImageBitmap | null) => {
+    const previous = activeBitmapRef.current;
+    activeBitmapRef.current = next;
+    setBitmap(next);
+    if (previous && previous !== next) {
+      previous.close();
+    }
+  }, []);
+
+  useEffect(() => {
+    const client = new VideoDecoderClient();
+    clientRef.current = client;
+    return () => {
+      client.terminate();
+      clientRef.current = null;
+      if (activeBitmapRef.current) {
+        activeBitmapRef.current.close();
+        activeBitmapRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -66,8 +90,216 @@ export function App() {
     saveThemePreference(getBrowserStorage(), preference);
   }, [preference]);
 
+  const handleSelectFile = useCallback(
+    async (file: File) => {
+      const validation = validateVideoFile(file.name, file.type);
+      if (!validation.ok) {
+        setLoadError(validation.error ?? 'Unsupported file type.');
+        return;
+      }
+
+      const client = clientRef.current;
+      if (!client) {
+        return;
+      }
+
+      setIsPlaying(false);
+      setLoadError(null);
+      setDecodeError(null);
+      setIsLoadingClip(true);
+      setLoadProgress({
+        stage: 'reading',
+        fraction: 0.05,
+        detail: 'Checking file format and video codec…',
+      });
+
+      try {
+        const loaded = await client.loadFile(file, (progress) => setLoadProgress(progress));
+        replaceBitmap(null);
+        setClip(loaded);
+        setCurrentIndex(0);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Replaced by a newer clip.') {
+          return;
+        }
+        setLoadError(
+          error instanceof Error ? error.message : 'Could not open this video file.',
+        );
+      } finally {
+        setIsLoadingClip(false);
+        setLoadProgress(null);
+      }
+    },
+    [replaceBitmap],
+  );
+
+  const handleCloseClip = useCallback(async () => {
+    setIsPlaying(false);
+    setClip(null);
+    setCurrentIndex(0);
+    setDecodeError(null);
+    setLoadError(null);
+    replaceBitmap(null);
+    try {
+      await clientRef.current?.disposeActiveClip();
+    } catch {
+      // Ignore cleanup errors when closing a clip.
+    }
+  }, [replaceBitmap]);
+
+  useEffect(() => {
+    if (!clip) {
+      return;
+    }
+    const client = clientRef.current;
+    if (!client) {
+      return;
+    }
+
+    let cancelled = false;
+    setIsDecodingFrame(true);
+    setDecodeError(null);
+
+    client
+      .requestFrame(currentIndex)
+      .then((result) => {
+        if (!result) {
+          return;
+        }
+        if (cancelled) {
+          result.bitmap.close();
+          return;
+        }
+        replaceBitmap(result.bitmap);
+        setIsDecodingFrame(false);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        if (error instanceof Error && error.message === 'Clip closed.') {
+          return;
+        }
+        setDecodeError(
+          error instanceof Error ? error.message : 'Could not decode this video frame.',
+        );
+        setIsDecodingFrame(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [clip, currentIndex, replaceBitmap]);
+
+  // Real-timestamp playback loop (never advances by fixed frameNumber / fps).
+  useEffect(() => {
+    if (!isPlaying || !clip || clip.frames.length < 2) {
+      playbackAnchorRef.current = null;
+      return;
+    }
+
+    const firstTs = clip.frames[0]!.timestamp;
+    const lastTs = clip.frames[clip.frames.length - 1]!.timestamp;
+    const startTs = clip.frames[currentIndex]?.timestamp ?? firstTs;
+    const initialClipSec = startTs >= lastTs ? firstTs : startTs;
+    if (startTs >= lastTs) {
+      setCurrentIndex(0);
+    }
+
+    playbackAnchorRef.current = {
+      wallStartMs: performance.now(),
+      clipStartSec: initialClipSec,
+    };
+
+    let rafId = 0;
+    const tick = (nowMs: number) => {
+      const anchor = playbackAnchorRef.current;
+      if (!anchor) {
+        return;
+      }
+      const elapsedSec = (nowMs - anchor.wallStartMs) / 1000;
+      const targetSec = anchor.clipStartSec + elapsedSec;
+      if (targetSec >= lastTs) {
+        setCurrentIndex(clip.frames.length - 1);
+        setIsPlaying(false);
+        return;
+      }
+      const nextIndex = findNearestFrameIndex(clip.frames, targetSec);
+      setCurrentIndex((prev) => (prev === nextIndex ? prev : nextIndex));
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      playbackAnchorRef.current = null;
+    };
+    // Intentionally start playback anchor only when play toggles or clip changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, clip]);
+
+  const handleSelectFrameIndex = useCallback(
+    (index: number) => {
+      if (!clip) {
+        return;
+      }
+      setIsPlaying(false);
+      setCurrentIndex(stepFrameIndex(index, 0, clip.frames.length));
+    },
+    [clip],
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    if (!clip || clip.frames.length < 2) {
+      return;
+    }
+    setIsPlaying((playing) => !playing);
+  }, [clip]);
+
+  useEffect(() => {
+    if (!clip) {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        setIsPlaying(false);
+        setCurrentIndex((prev) =>
+          stepFrameIndex(prev, event.shiftKey ? 10 : 1, clip.frames.length),
+        );
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setIsPlaying(false);
+        setCurrentIndex((prev) =>
+          stepFrameIndex(prev, event.shiftKey ? -10 : -1, clip.frames.length),
+        );
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        setIsPlaying(false);
+        setCurrentIndex(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        setIsPlaying(false);
+        setCurrentIndex(clip.frames.length - 1);
+      } else if (event.key === ' ' && tag !== 'button') {
+        event.preventDefault();
+        setIsPlaying((playing) => !playing);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clip]);
+
   const resolvedTheme = resolveTheme(preference, systemPrefersDark);
-  const completedCount = MILESTONE_LIST.filter((item) => item.status === 'done').length;
+  const currentFrame = clip?.frames[currentIndex];
 
   return (
     <div className="page">
@@ -94,169 +326,74 @@ export function App() {
               <circle cx="25" cy="9" r="2.2" className="mark-dot" />
             </svg>
             <span className="brand-name">{APP_NAME}</span>
-            <span className="brand-meta">Milestone {CURRENT_MILESTONE.number} · Setup</span>
+            <span className="brand-meta">
+              {clip ? clip.metadata.fileName : `Milestone ${CURRENT_MILESTONE.number} · Frame viewer`}
+            </span>
           </div>
 
-          <div className="theme-control" role="group" aria-label="Colour theme">
-            {THEME_OPTIONS.map((option) => {
-              const active = preference === option.value;
-              const text =
-                option.value === 'auto' && preference === 'auto'
-                  ? `${option.label} (${resolvedTheme})`
-                  : option.label;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  className="theme-option"
-                  aria-pressed={active}
-                  onClick={() => setPreference(option.value)}
-                >
-                  {text}
-                </button>
-              );
-            })}
+          <div className="topbar-actions">
+            {clip ? (
+              <button type="button" className="ghost-button" onClick={() => void handleCloseClip()}>
+                Open another clip
+              </button>
+            ) : null}
+
+            <div className="theme-control" role="group" aria-label="Colour theme">
+              {THEME_OPTIONS.map((option) => {
+                const active = preference === option.value;
+                const text =
+                  option.value === 'auto' && preference === 'auto'
+                    ? `${option.label} (${resolvedTheme})`
+                    : option.label;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="theme-option"
+                    aria-pressed={active}
+                    onClick={() => setPreference(option.value)}
+                  >
+                    {text}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="container">
-        <section className="hero-grid" aria-labelledby="page-title">
-          <div className="intro-column">
-            <p className="status-chip">
-              <span className="status-dot" aria-hidden="true" />
-              {formatMilestoneLabel(CURRENT_MILESTONE)} — live
-            </p>
-
-            <h1 id="page-title" className="title">
-              {APP_NAME}
-            </h1>
-            <p className="description">{APP_TAGLINE}</p>
-
-            <div className="notice">
-              <p className="notice-heading">You are looking at the Milestone 0 placeholder</p>
-              <p className="notice-body">
-                This URL is where the finished app will live. Video loading, tracking, curve
-                fitting, and code export replace this screen step by step across Milestones 1 to 7.
-              </p>
-            </div>
-
-            <dl className="facts" aria-label="Current build facts">
-              <div className="fact-row">
-                <dt>Where work runs</dt>
-                <dd>Inside your browser only (no uploads)</dd>
-              </div>
-              <div className="fact-row">
-                <dt>Outside requests</dt>
-                <dd>Blocked by Content-Security-Policy</dd>
-              </div>
-              <div className="fact-row">
-                <dt>Deploy pipeline</dt>
-                <dd>GitHub Actions builds and updates this page on push</dd>
-              </div>
-              <div className="fact-row">
-                <dt>Not built yet</dt>
-                <dd>Video loader, tracker, curve fitter, code exports</dd>
-              </div>
-            </dl>
+      {clip && currentFrame ? (
+        <main className="workspace-main">
+          <div className="workspace-grid">
+            <VideoStage
+              metadata={clip.metadata}
+              currentFrame={currentFrame}
+              bitmap={bitmap}
+              isDecodingFrame={isDecodingFrame}
+              decodeError={decodeError}
+            />
+            <ClipInspector metadata={clip.metadata} />
           </div>
 
-          <figure className="schematic-card">
-            <div className="schematic-header">
-              <span className="schematic-title">Planned curve view</span>
-              <span className="schematic-tag">Static illustration</span>
-            </div>
-            <svg
-              className="schematic-svg"
-              viewBox="0 0 332 210"
-              role="img"
-              aria-label="Static illustration showing measured points along a dashed curve from 0 to 1 progress."
-            >
-              <line x1="40" y1="40" x2="292" y2="40" className="grid-line" />
-              <line x1="40" y1="83" x2="292" y2="83" className="grid-line" />
-              <line x1="40" y1="127" x2="292" y2="127" className="grid-line" />
-              <line x1="40" y1="170" x2="292" y2="170" className="axis-line" />
-              <line x1="40" y1="40" x2="40" y2="170" className="axis-line" />
-
-              <text x="28" y="44" className="axis-label" textAnchor="end">
-                1.0
-              </text>
-              <text x="28" y="109" className="axis-label" textAnchor="end">
-                0.5
-              </text>
-              <text x="28" y="174" className="axis-label" textAnchor="end">
-                0.0
-              </text>
-              <text x="40" y="192" className="axis-label" textAnchor="start">
-                t0
-              </text>
-              <text x="166" y="192" className="axis-label" textAnchor="middle">
-                frame timestamps
-              </text>
-              <text x="292" y="192" className="axis-label" textAnchor="end">
-                settle
-              </text>
-
-              <path
-                d="M 40 170 C 110 170, 128 40, 292 40"
-                className="curve-fitted"
-                fill="none"
-                strokeWidth="2.5"
-                strokeDasharray="6 4"
-              />
-
-              {SAMPLE_DOTS.map((point) => (
-                <circle key={point.x} cx={point.x} cy={point.y} r="4" className="curve-measured" />
-              ))}
-            </svg>
-            <figcaption className="schematic-caption">
-              <span className="legend-item">
-                <span className="legend-dot" aria-hidden="true" />
-                Measured frames
-              </span>
-              <span className="legend-item">
-                <span className="legend-dash" aria-hidden="true" />
-                Fitted curve
-              </span>
-              <span className="legend-note">No video loaded yet.</span>
-            </figcaption>
-          </figure>
-        </section>
-
-        <section className="roadmap-section" aria-labelledby="roadmap-heading">
-          <div className="roadmap-header">
-            <h2 id="roadmap-heading" className="section-title">
-              Build roadmap
-            </h2>
-            <p className="roadmap-progress">
-              {completedCount} of {MILESTONE_LIST.length} milestones complete
-            </p>
-          </div>
-
-          <div
-            className="progress-track"
-            role="progressbar"
-            aria-label="Milestones completed"
-            aria-valuenow={completedCount}
-            aria-valuemin={0}
-            aria-valuemax={MILESTONE_LIST.length}
-          >
-            <span className="progress-fill" data-step="1-of-8" />
-          </div>
-
-          <ol className="roadmap-grid">
-            {MILESTONE_LIST.map((milestone) => (
-              <li key={milestone.number} className="roadmap-card" data-status={milestone.status}>
-                <div className="roadmap-card-top">
-                  <span className="roadmap-num">M{milestone.number}</span>
-                  <span className="roadmap-pill">{formatMilestoneStatus(milestone.status)}</span>
-                </div>
-                <p className="roadmap-card-title">{milestone.title}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
-      </main>
+          <Timeline
+            frames={clip.frames}
+            timing={clip.metadata.timing}
+            filmstrip={clip.filmstrip}
+            currentIndex={currentIndex}
+            isPlaying={isPlaying}
+            onSelectIndex={handleSelectFrameIndex}
+            onTogglePlay={handleTogglePlay}
+          />
+        </main>
+      ) : (
+        <StartScreen
+          isLoading={isLoadingClip}
+          progress={loadProgress}
+          errorMessage={loadError}
+          onFileSelected={(file) => void handleSelectFile(file)}
+          onDismissError={() => setLoadError(null)}
+        />
+      )}
     </div>
   );
 }
