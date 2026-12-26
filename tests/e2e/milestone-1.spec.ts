@@ -147,8 +147,20 @@ test('Milestone 1: Start screen, invalid file guard, and frame-accurate VFR step
   await page.screenshot({ path: 'test-results/m1-start-light.png', fullPage: true });
 
   await page.getByRole('button', { name: 'Dark', exact: true }).click();
-  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(17, 22, 34)');
+  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(25, 28, 33)');
   await page.screenshot({ path: 'test-results/m1-start-dark.png', fullPage: true });
+
+  // Verify the interactive 3-chamber HeroWorkbench presets & code tabs update live.
+  await page.getByRole('button', { name: 'Smooth ease', exact: true }).click();
+  await expect(page.getByTestId('hero-code-preview')).toContainText(
+    'cubic-bezier(0.25, 0.1, 0.25, 1)',
+  );
+  await page.getByRole('tab', { name: 'Motion', exact: true }).click();
+  await expect(page.getByTestId('hero-code-preview')).toContainText(
+    'ease: [0.25, 0.1, 0.25, 1]',
+  );
+  await page.getByRole('button', { name: 'Bouncy spring', exact: true }).click();
+  await page.getByRole('tab', { name: 'CSS', exact: true }).click();
 
   // Reject a non-video file with a clear plain-English error.
   const fileInput = page.locator('input[type="file"]');
