@@ -6,9 +6,9 @@ A browser-only tool that turns a short screen recording of a UI animation into m
 
 ## Status
 
-**Milestone 5 complete:** Full browser-only decompiler measuring **position**, **uniform scale (`0.2×–3×`)**, and **least-squares opacity (with empty background frame)**—plus sub-pixel RGB ZNCC tracking, **cubic-bezier** / **spring** / **CSS `linear()`** curve fitting, synced `X | Y | Scale | Opacity` progress/error graphs, scaling/fading ghost-box proof overlay, recording-scale & slow-motion controls, Web Animations API live preview, and combined CSS `@keyframes` export.
+**Milestone 6 complete:** Full browser-only decompiler measuring **position**, **uniform scale (`0.2×–3×`)**, and **least-squares opacity (with empty background frame)**—plus sub-pixel RGB ZNCC tracking, **cubic-bezier** / **spring** / **CSS `linear()`** curve fitting, synced `X | Y | Scale | Opacity` progress/error graphs, scaling/fading ghost-box proof overlay, recording-scale & slow-motion controls, and **4 export tabs with live previews**: **CSS**, **GSAP** (`gsap.fromTo` + `CustomEase`), **Motion** (`motion/react`), and deterministic **JSON** (copy + download).
 
-GSAP/Motion/JSON exports and the interactive "How it works" guide come in Milestones 6–7. See [SPEC.md](./SPEC.md) and [docs/learn/05-scale-and-opacity.md](./docs/learn/05-scale-and-opacity.md).
+The interactive "How it works" guide and final `v1.0` polish come in Milestone 7. See [SPEC.md](./SPEC.md) and [docs/learn/06-exports.md](./docs/learn/06-exports.md).
 
 ## Test Lab accuracy (real H.264 MP4 → track → fit in Chromium)
 
@@ -79,6 +79,13 @@ npm run test:e2e
 ## Privacy
 
 Everything runs locally in your browser. The production build includes a strict Content-Security-Policy that blocks network requests to other origins (`blob:` is allowed only for local in-memory files created inside your browser, such as dropped videos and background workers).
+
+## Dependencies & licenses
+
+- **Mediabunny** (MPL-2.0): local frame decoding & Test Lab video encoding via WebCodecs.
+- **React** / **React DOM** (MIT): interface.
+- **Motion** (`motion/react`, MIT): lazy-loaded live preview on the Motion export tab.
+- **GSAP** + `CustomEase` (GSAP Standard "No Charge" license): lazy-loaded live preview on the GSAP export tab. Free for personal and commercial use; prohibits competing no-code visual builders.
 
 ## How it was built
 
