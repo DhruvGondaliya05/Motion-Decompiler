@@ -16,6 +16,13 @@ describe('appMeta', () => {
     expect(MILESTONE_LIST[1]?.status).toBe('next');
   });
 
+  it('keeps milestone numbers sequential and unique with exactly one next step', () => {
+    const numbers = MILESTONE_LIST.map((item) => item.number);
+    expect(numbers).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const nextCount = MILESTONE_LIST.filter((item) => item.status === 'next').length;
+    expect(nextCount).toBe(1);
+  });
+
   it('formats milestone labels and statuses in plain English', () => {
     expect(formatMilestoneLabel(CURRENT_MILESTONE)).toBe(
       'Milestone 0: Project setup and deployment',
