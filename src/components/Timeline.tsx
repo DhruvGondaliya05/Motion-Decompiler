@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import type { TrackedPoint } from '../tracking/types';
 import { isIrregularGap } from '../video/frameTiming';
 import type { FilmstripThumbnail, FrameEntry, TimingSummary } from '../video/types';
 import { formatDeltaMs, formatTimestampMs } from '../video/validation';
@@ -9,12 +10,16 @@ interface TimelineProps {
   readonly filmstrip: readonly FilmstripThumbnail[];
   readonly currentIndex: number;
   readonly isPlaying: boolean;
+  readonly refFrameIndex: number | null;
+  readonly emptyFrameIndex: number | null;
+  readonly trackPoints: readonly TrackedPoint[];
   readonly onSelectIndex: (index: number) => void;
   readonly onTogglePlay: () => void;
 }
 
 const TRACK_SVG_WIDTH = 1000;
 const GAP_SVG_HEIGHT = 38;
+const CONF_SVG_HEIGHT = 12;
 const PLAYHEAD_SVG_HEIGHT = 56;
 
 export function Timeline({
@@ -23,6 +28,9 @@ export function Timeline({
   filmstrip,
   currentIndex,
   isPlaying,
+  refFrameIndex,
+  emptyFrameIndex,
+  trackPoints,
   onSelectIndex,
   onTogglePlay,
 }: TimelineProps) {
@@ -43,6 +51,14 @@ export function Timeline({
     [filmstrip],
   );
 
+  const trackByFrame = useMemo(() => {
+    const map = new Map<number, TrackedPoint>();
+    for (const pt of trackPoints) {
+      map.set(pt.frameIndex, pt);
+    }
+    return map;
+  }, [trackPoints]);
+
   useEffect(() => {
     return () => {
       for (const item of thumbnailUrls) {
@@ -56,6 +72,8 @@ export function Timeline({
     (timing.medianGapMs ?? 1) * 1.4,
     1,
   );
+
+  const hasMarkers = trackPoints.length > 0 || refFrameIndex !== null || emptyFrameIndex !== null;
 
   return (
     <section className="timeline-dock" aria-label="Frame timeline">
@@ -177,6 +195,47 @@ export function Timeline({
             onChange={(event) => onSelectIndex(Number(event.target.value))}
           />
         </div>
+
+        {hasMarkers ? (
+          <svg
+            className="confidence-svg"
+            viewBox={`0 0 ${TRACK_SVG_WIDTH} ${CONF_SVG_HEIGHT}`}
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="Tracking confidence strip across frames."
+          >
+            {frames.map((frame) => {
+              const x = lastIndex > 0 ? (frame.index / lastIndex) * TRACK_SVG_WIDTH : 0;
+              const segW = Math.max(2, TRACK_SVG_WIDTH / Math.max(1, totalFrames));
+              const pt = trackByFrame.get(frame.index);
+              let cls = 'conf-seg';
+              if (frame.index === refFrameIndex) {
+                cls = 'conf-seg conf-ref';
+              } else if (frame.index === emptyFrameIndex) {
+                cls = 'conf-seg conf-empty';
+              } else if (pt?.status === 'manual') {
+                cls = 'conf-seg conf-manual';
+              } else if (pt?.status === 'low-confidence') {
+                cls = 'conf-seg conf-low';
+              } else if (pt?.status === 'partial-edge') {
+                cls = 'conf-seg conf-partial';
+              } else if (pt?.status === 'tracked') {
+                cls = 'conf-seg conf-ok';
+              }
+              return (
+                <rect
+                  key={frame.index}
+                  x={Math.max(0, x - segW / 2)}
+                  y={1}
+                  width={segW}
+                  height={CONF_SVG_HEIGHT - 2}
+                  className={cls}
+                />
+              );
+            })}
+            <line x1={playheadX} y1="0" x2={playheadX} y2={CONF_SVG_HEIGHT} className="gap-cursor" />
+          </svg>
+        ) : null}
 
         <div className="gap-section">
           <div className="gap-label-row">

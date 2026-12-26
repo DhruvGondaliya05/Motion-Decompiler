@@ -1,6 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { clampBoxToFrame } from '../tracking/image';
+import type { BoxRect, TrackedPoint } from '../tracking/types';
 import type { ClipMetadata, FrameEntry } from '../video/types';
 import { formatTimestampMs } from '../video/validation';
+
+type ZoomMode = 'fit' | '100' | '200';
 
 interface VideoStageProps {
   readonly metadata: ClipMetadata;
@@ -8,6 +12,24 @@ interface VideoStageProps {
   readonly bitmap: ImageBitmap | null;
   readonly isDecodingFrame: boolean;
   readonly decodeError: string | null;
+  readonly isDrawingBox: boolean;
+  readonly refFrameIndex: number | null;
+  readonly refBox: BoxRect | null;
+  readonly activeTrackPoint: TrackedPoint | null;
+  readonly allTrackPoints: readonly TrackedPoint[];
+  readonly showTrail: boolean;
+  readonly onCommitBox: (rect: BoxRect, frameIndex: number) => void;
+  readonly onManualDragCenter: (frameIndex: number, centerX: number, centerY: number) => void;
+}
+
+interface DragState {
+  readonly kind: 'draw' | 'move';
+  readonly startX: number;
+  readonly startY: number;
+  readonly currentX: number;
+  readonly currentY: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
 }
 
 export function VideoStage({
@@ -16,8 +38,19 @@ export function VideoStage({
   bitmap,
   isDecodingFrame,
   decodeError,
+  isDrawingBox,
+  refFrameIndex,
+  refBox,
+  activeTrackPoint,
+  allTrackPoints,
+  showTrail,
+  onCommitBox,
+  onManualDragCenter,
 }: VideoStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [zoom, setZoom] = useState<ZoomMode>('fit');
+  const [drag, setDrag] = useState<DragState | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -36,17 +69,270 @@ export function VideoStage({
     ctx.drawImage(bitmap, 0, 0);
   }, [bitmap]);
 
+  function toVideoCoords(clientX: number, clientY: number): { x: number; y: number } {
+    const svg = svgRef.current;
+    if (!svg) {
+      return { x: 0, y: 0 };
+    }
+    const rect = svg.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? metadata.displayWidth / rect.width : 1;
+    const scaleY = rect.height > 0 ? metadata.displayHeight / rect.height : 1;
+    return {
+      x: Math.max(0, Math.min(metadata.displayWidth, (clientX - rect.left) * scaleX)),
+      y: Math.max(0, Math.min(metadata.displayHeight, (clientY - rect.top) * scaleY)),
+    };
+  }
+
+  const displayedBox: BoxRect | null = (() => {
+    if (drag?.kind === 'draw') {
+      const x = Math.min(drag.startX, drag.currentX);
+      const y = Math.min(drag.startY, drag.currentY);
+      return {
+        x,
+        y,
+        width: Math.max(1, Math.abs(drag.currentX - drag.startX)),
+        height: Math.max(1, Math.abs(drag.currentY - drag.startY)),
+      };
+    }
+    if (drag?.kind === 'move' && refBox) {
+      const cx = drag.currentX - drag.offsetX;
+      const cy = drag.currentY - drag.offsetY;
+      return {
+        x: cx - refBox.width / 2,
+        y: cy - refBox.height / 2,
+        width: refBox.width,
+        height: refBox.height,
+      };
+    }
+    if (activeTrackPoint && refBox) {
+      return {
+        x: activeTrackPoint.x - refBox.width / 2,
+        y: activeTrackPoint.y - refBox.height / 2,
+        width: refBox.width,
+        height: refBox.height,
+      };
+    }
+    if (refBox && refFrameIndex === currentFrame.index) {
+      return refBox;
+    }
+    return null;
+  })();
+
+  const canDragToCorrect =
+    !isDrawingBox &&
+    refBox !== null &&
+    activeTrackPoint !== null &&
+    currentFrame.index !== refFrameIndex;
+
+  function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
+    if (event.button !== 0) {
+      return;
+    }
+    const pos = toVideoCoords(event.clientX, event.clientY);
+
+    if (isDrawingBox) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDrag({
+        kind: 'draw',
+        startX: pos.x,
+        startY: pos.y,
+        currentX: pos.x,
+        currentY: pos.y,
+        offsetX: 0,
+        offsetY: 0,
+      });
+      return;
+    }
+
+    if (canDragToCorrect && displayedBox && activeTrackPoint) {
+      const insideBox =
+        pos.x >= displayedBox.x - 10 &&
+        pos.x <= displayedBox.x + displayedBox.width + 10 &&
+        pos.y >= displayedBox.y - 10 &&
+        pos.y <= displayedBox.y + displayedBox.height + 10;
+      if (insideBox) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDrag({
+          kind: 'move',
+          startX: pos.x,
+          startY: pos.y,
+          currentX: pos.x,
+          currentY: pos.y,
+          offsetX: pos.x - activeTrackPoint.x,
+          offsetY: pos.y - activeTrackPoint.y,
+        });
+      }
+    }
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+    if (!drag) {
+      return;
+    }
+    const pos = toVideoCoords(event.clientX, event.clientY);
+    setDrag((prev) => (prev ? { ...prev, currentX: pos.x, currentY: pos.y } : null));
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<SVGSVGElement>) {
+    if (!drag) {
+      return;
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    const finished = drag;
+    setDrag(null);
+
+    if (finished.kind === 'draw') {
+      const raw: BoxRect = {
+        x: Math.min(finished.startX, finished.currentX),
+        y: Math.min(finished.startY, finished.currentY),
+        width: Math.abs(finished.currentX - finished.startX),
+        height: Math.abs(finished.currentY - finished.startY),
+      };
+      if (raw.width >= 6 && raw.height >= 6) {
+        const clamped = clampBoxToFrame(raw, metadata.displayWidth, metadata.displayHeight);
+        onCommitBox(clamped, currentFrame.index);
+      }
+      return;
+    }
+
+    if (finished.kind === 'move' && refBox) {
+      const cx = Math.max(0, Math.min(metadata.displayWidth, finished.currentX - finished.offsetX));
+      const cy = Math.max(0, Math.min(metadata.displayHeight, finished.currentY - finished.offsetY));
+      onManualDragCenter(currentFrame.index, cx, cy);
+    }
+  }
+
+  const boxClass = (() => {
+    if (drag?.kind === 'draw') return 'track-box track-box-drawing';
+    if (drag?.kind === 'move') return 'track-box track-box-manual';
+    if (!activeTrackPoint && refFrameIndex === currentFrame.index) {
+      return 'track-box track-box-reference';
+    }
+    if (activeTrackPoint?.status === 'reference') return 'track-box track-box-reference';
+    if (activeTrackPoint?.status === 'manual') return 'track-box track-box-manual';
+    if (activeTrackPoint?.status === 'low-confidence') return 'track-box track-box-low';
+    if (activeTrackPoint?.status === 'partial-edge') return 'track-box track-box-partial';
+    return 'track-box';
+  })();
+
+  const trailPolyline =
+    showTrail && allTrackPoints.length > 1
+      ? allTrackPoints
+          .slice()
+          .sort((a, b) => a.frameIndex - b.frameIndex)
+          .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+          .join(' ')
+      : '';
+
+  const canvasClass =
+    zoom === '200'
+      ? 'stage-canvas stage-canvas-200'
+      : zoom === '100'
+        ? 'stage-canvas stage-canvas-100'
+        : 'stage-canvas';
+
+  const stageLabel = isDrawingBox
+    ? 'Drag a tight box around the moving element'
+    : canDragToCorrect
+      ? 'Drag inside the box to correct this frame'
+      : `Frame ${currentFrame.index + 1} of ${metadata.frameCount} at ${formatTimestampMs(currentFrame.timestamp)}`;
+
   return (
     <section className="stage-shell" aria-label="Video frame viewer">
-      <div className="stage-mat">
+      <div className="stage-mat" data-zoom={zoom}>
         <div className="stage-frame">
           <canvas
             ref={canvasRef}
             width={metadata.displayWidth}
             height={metadata.displayHeight}
-            className="stage-canvas"
-            aria-label={`Frame ${currentFrame.index + 1} of ${metadata.frameCount} at ${formatTimestampMs(currentFrame.timestamp)}`}
+            className={canvasClass}
+            aria-label={stageLabel}
           />
+
+          <svg
+            ref={svgRef}
+            className="stage-overlay-svg"
+            viewBox={`0 0 ${metadata.displayWidth} ${metadata.displayHeight}`}
+            data-mode={isDrawingBox ? 'draw' : canDragToCorrect ? 'correct' : 'view'}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            role="img"
+            aria-label={stageLabel}
+          >
+            {trailPolyline ? (
+              <g aria-hidden="true">
+                <polyline points={trailPolyline} fill="none" className="motion-trail-line" />
+                {allTrackPoints.map((pt) => (
+                  <circle
+                    key={pt.frameIndex}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={
+                      pt.frameIndex === currentFrame.index
+                        ? 4.2
+                        : pt.status === 'low-confidence' || pt.status === 'manual'
+                          ? 3.2
+                          : 1.8
+                    }
+                    className={
+                      pt.status === 'low-confidence'
+                        ? 'trail-dot trail-dot-low'
+                        : pt.status === 'manual'
+                          ? 'trail-dot trail-dot-manual'
+                          : pt.status === 'reference'
+                            ? 'trail-dot trail-dot-ref'
+                            : 'trail-dot'
+                    }
+                  />
+                ))}
+              </g>
+            ) : null}
+
+            {displayedBox ? (
+              <g aria-hidden="true">
+                <rect
+                  x={displayedBox.x}
+                  y={displayedBox.y}
+                  width={displayedBox.width}
+                  height={displayedBox.height}
+                  className={boxClass}
+                />
+                <circle
+                  cx={displayedBox.x + displayedBox.width / 2}
+                  cy={displayedBox.y + displayedBox.height / 2}
+                  r="3"
+                  className="track-center-dot"
+                />
+                <text
+                  x={Math.max(4, Math.min(metadata.displayWidth - 88, displayedBox.x))}
+                  y={
+                    displayedBox.y > 18
+                      ? displayedBox.y - 6
+                      : Math.min(metadata.displayHeight - 6, displayedBox.y + displayedBox.height + 14)
+                  }
+                  className="track-box-label"
+                >
+                  {drag?.kind === 'draw'
+                    ? `${Math.round(displayedBox.width)} × ${Math.round(displayedBox.height)} px`
+                    : activeTrackPoint?.status === 'manual'
+                      ? 'Manual'
+                      : activeTrackPoint?.status === 'low-confidence'
+                        ? `Low ${Math.round(activeTrackPoint.confidence * 100)}%`
+                        : activeTrackPoint?.status === 'reference' ||
+                            (!activeTrackPoint && refFrameIndex === currentFrame.index)
+                          ? 'Ref'
+                          : activeTrackPoint
+                            ? `${Math.round(activeTrackPoint.confidence * 100)}%`
+                            : ''}
+                </text>
+              </g>
+            ) : null}
+          </svg>
+
           {!bitmap && !decodeError ? (
             <div className="stage-overlay" role="status">
               Decoding frame…
@@ -64,10 +350,27 @@ export function VideoStage({
         <span className="mono-meta">
           {metadata.displayWidth} × {metadata.displayHeight} px
           {metadata.rotation !== 0 ? ` · rotated ${metadata.rotation}°` : ''}
+          {isDrawingBox ? ' · Drag a box on the frame' : ''}
         </span>
-        <span className="stage-state" aria-live="polite">
-          {isDecodingFrame ? 'Decoding…' : `PTS ${formatTimestampMs(currentFrame.timestamp)}`}
-        </span>
+
+        <div className="stage-footer-right">
+          <div className="zoom-control" role="group" aria-label="Zoom level">
+            {(['fit', '100', '200'] as const).map((level) => (
+              <button
+                key={level}
+                type="button"
+                className="zoom-button"
+                aria-pressed={zoom === level}
+                onClick={() => setZoom(level)}
+              >
+                {level === 'fit' ? 'Fit' : `${level}%`}
+              </button>
+            ))}
+          </div>
+          <span className="stage-state" aria-live="polite">
+            {isDecodingFrame ? 'Decoding…' : `PTS ${formatTimestampMs(currentFrame.timestamp)}`}
+          </span>
+        </div>
       </div>
     </section>
   );

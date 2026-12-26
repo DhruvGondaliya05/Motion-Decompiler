@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_NAME } from './appMeta';
 import { ClipInspector } from './components/ClipInspector';
 import { StartScreen } from './components/StartScreen';
 import { TestLabScreen } from './components/TestLabScreen';
 import { Timeline } from './components/Timeline';
+import { TrackingPanel } from './components/TrackingPanel';
 import { VideoStage } from './components/VideoStage';
 import { SAMPLE_CASE_ID, getTestCaseById } from './lab/cases';
 import type { GeneratedTestClip, GroundTruthManifest } from './lab/types';
+import { summarizeTrackingResult } from './tracking/errorMetrics';
+import type { BoxRect, ManualAnchor, TrackedPoint, TrackingResult } from './tracking/types';
 import {
   THEME_OPTIONS,
   loadThemePreference,
@@ -66,6 +69,31 @@ export function App() {
   const [isDecodingFrame, setIsDecodingFrame] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  // Milestone 3: position tracking state
+  const [isDrawingBox, setIsDrawingBox] = useState(false);
+  const [refFrameIndex, setRefFrameIndex] = useState<number | null>(null);
+  const [refBox, setRefBox] = useState<BoxRect | null>(null);
+  const [emptyFrameIndex, setEmptyFrameIndex] = useState<number | null>(null);
+  const [manualAnchors, setManualAnchors] = useState<ManualAnchor[]>([]);
+  const [trackingResult, setTrackingResult] = useState<TrackingResult | null>(null);
+  const [isTracking, setIsTracking] = useState(false);
+  const [trackingProgress, setTrackingProgress] = useState<LoadProgress | null>(null);
+  const [trackingError, setTrackingError] = useState<string | null>(null);
+  const [showTrail, setShowTrail] = useState(true);
+
+  const resetTrackingState = useCallback(() => {
+    clientRef.current?.cancelTracking();
+    setIsDrawingBox(false);
+    setRefFrameIndex(null);
+    setRefBox(null);
+    setEmptyFrameIndex(null);
+    setManualAnchors([]);
+    setTrackingResult(null);
+    setIsTracking(false);
+    setTrackingProgress(null);
+    setTrackingError(null);
+  }, []);
 
   const navigate = useCallback((nextRoute: RouteId) => {
     setRoute(nextRoute);
@@ -140,6 +168,11 @@ export function App() {
       }
 
       setIsPlaying(false);
+      resetTrackingState();
+      setClip(null);
+      setGroundTruth(null);
+      setCurrentIndex(0);
+      replaceBitmap(null);
       setLoadError(null);
       setDecodeError(null);
       setIsLoadingClip(true);
@@ -165,7 +198,7 @@ export function App() {
         setLoadProgress(null);
       }
     },
-    [replaceBitmap],
+    [replaceBitmap, resetTrackingState],
   );
 
   const handleOpenGeneratedClip = useCallback(
@@ -205,6 +238,7 @@ export function App() {
 
   const handleCloseClip = useCallback(async () => {
     setIsPlaying(false);
+    resetTrackingState();
     setClip(null);
     setGroundTruth(null);
     setCurrentIndex(0);
@@ -216,7 +250,7 @@ export function App() {
     } catch {
       // Ignore cleanup errors when closing a clip.
     }
-  }, [replaceBitmap]);
+  }, [replaceBitmap, resetTrackingState]);
 
   useEffect(() => {
     if (!clip) {
@@ -327,6 +361,113 @@ export function App() {
     setIsPlaying((playing) => !playing);
   }, [clip]);
 
+  const handleCommitBox = useCallback((rect: BoxRect, frameIndex: number) => {
+    setRefBox(rect);
+    setRefFrameIndex(frameIndex);
+    setIsDrawingBox(false);
+    setManualAnchors([]);
+    setTrackingResult(null);
+    setTrackingError(null);
+  }, []);
+
+  const handleManualDragCenter = useCallback(
+    (frameIndex: number, centerX: number, centerY: number) => {
+      if (!clip || !trackingResult) {
+        return;
+      }
+      const frame = clip.frames[frameIndex];
+      if (!frame) {
+        return;
+      }
+      setManualAnchors((prev) => {
+        const filtered = prev.filter((item) => item.frameIndex !== frameIndex);
+        return [...filtered, { frameIndex, x: centerX, y: centerY }];
+      });
+      setTrackingResult((prev) => {
+        if (!prev) return prev;
+        const updatedPoints: TrackedPoint[] = prev.points.map((pt) =>
+          pt.frameIndex === frameIndex
+            ? {
+                ...pt,
+                x: centerX,
+                y: centerY,
+                confidence: 1,
+                status: 'manual',
+                usedFullFrameSearch: false,
+                visibleFraction: 1,
+              }
+            : pt,
+        );
+        return summarizeTrackingResult({
+          refFrameIndex: prev.refFrameIndex,
+          refBox: prev.refBox,
+          emptyFrameIndex: prev.emptyFrameIndex,
+          maskKeptFraction: prev.maskKeptFraction,
+          points: updatedPoints,
+          elapsedMs: prev.elapsedMs,
+        });
+      });
+    },
+    [clip, trackingResult],
+  );
+
+  const runTracking = useCallback(
+    async (options?: { startFromFrameIndex?: number }) => {
+      const client = clientRef.current;
+      if (!client || !clip || !refBox || refFrameIndex === null) {
+        return;
+      }
+
+      setIsPlaying(false);
+      setIsDrawingBox(false);
+      setTrackingError(null);
+      setIsTracking(true);
+      setTrackingProgress({
+        stage: 'tracking',
+        fraction: 0.02,
+        detail: 'Preparing tracker…',
+      });
+
+      const isPartialRetrack = options?.startFromFrameIndex !== undefined;
+      const startFrom = options?.startFromFrameIndex;
+      const direction =
+        isPartialRetrack && startFrom !== undefined
+          ? startFrom > refFrameIndex
+            ? 'forward'
+            : 'backward'
+          : 'both';
+
+      try {
+        const result = await client.trackPosition(
+          {
+            refFrameIndex,
+            refBox,
+            emptyFrameIndex,
+            anchors: manualAnchors,
+            ...(isPartialRetrack && startFrom !== undefined
+              ? {
+                  startFromFrameIndex: startFrom,
+                  direction,
+                  existingPoints: trackingResult?.points,
+                }
+              : {}),
+          },
+          (progress) => setTrackingProgress(progress),
+        );
+        setTrackingResult(result);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Tracking cancelled.') {
+          return;
+        }
+        setTrackingError(error instanceof Error ? error.message : 'Position tracking failed.');
+      } finally {
+        setIsTracking(false);
+        setTrackingProgress(null);
+      }
+    },
+    [clip, emptyFrameIndex, manualAnchors, refBox, refFrameIndex, trackingResult],
+  );
+
   useEffect(() => {
     if (!clip || route !== 'viewer') {
       return;
@@ -359,6 +500,8 @@ export function App() {
         event.preventDefault();
         setIsPlaying(false);
         setCurrentIndex(clip.frames.length - 1);
+      } else if (event.key === 'Escape' && isDrawingBox) {
+        setIsDrawingBox(false);
       } else if (event.key === ' ' && tag !== 'button') {
         event.preventDefault();
         setIsPlaying((playing) => !playing);
@@ -367,7 +510,12 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [clip, route]);
+  }, [clip, isDrawingBox, route]);
+
+  const activeTrackPoint = useMemo(
+    () => trackingResult?.points.find((pt) => pt.frameIndex === currentIndex) ?? null,
+    [currentIndex, trackingResult],
+  );
 
   const resolvedTheme = resolveTheme(preference, systemPrefersDark);
   const currentFrame = clip?.frames[currentIndex];
@@ -453,29 +601,77 @@ export function App() {
       ) : clip && currentFrame ? (
         <main className="workspace-main">
           <div className="workspace-grid">
-            <VideoStage
-              metadata={clip.metadata}
-              currentFrame={currentFrame}
-              bitmap={bitmap}
-              isDecodingFrame={isDecodingFrame}
-              decodeError={decodeError}
-            />
-            <ClipInspector
-              metadata={clip.metadata}
-              groundTruth={groundTruth}
-              onOpenTestLab={() => navigate('test-lab')}
-            />
-          </div>
+            <div className="workspace-primary">
+              <VideoStage
+                metadata={clip.metadata}
+                currentFrame={currentFrame}
+                bitmap={bitmap}
+                isDecodingFrame={isDecodingFrame}
+                decodeError={decodeError}
+                isDrawingBox={isDrawingBox}
+                refFrameIndex={refFrameIndex}
+                refBox={refBox}
+                activeTrackPoint={activeTrackPoint}
+                allTrackPoints={trackingResult?.points ?? []}
+                showTrail={showTrail}
+                onCommitBox={handleCommitBox}
+                onManualDragCenter={handleManualDragCenter}
+              />
 
-          <Timeline
-            frames={clip.frames}
-            timing={clip.metadata.timing}
-            filmstrip={clip.filmstrip}
-            currentIndex={currentIndex}
-            isPlaying={isPlaying}
-            onSelectIndex={handleSelectFrameIndex}
-            onTogglePlay={handleTogglePlay}
-          />
+              <Timeline
+                frames={clip.frames}
+                timing={clip.metadata.timing}
+                filmstrip={clip.filmstrip}
+                currentIndex={currentIndex}
+                isPlaying={isPlaying}
+                refFrameIndex={refFrameIndex}
+                emptyFrameIndex={emptyFrameIndex}
+                trackPoints={trackingResult?.points ?? []}
+                onSelectIndex={handleSelectFrameIndex}
+                onTogglePlay={handleTogglePlay}
+              />
+            </div>
+
+            <div className="sidebar-stack">
+              <TrackingPanel
+                currentFrameIndex={currentIndex}
+                refFrameIndex={refFrameIndex}
+                refBox={refBox}
+                emptyFrameIndex={emptyFrameIndex}
+                isDrawingBox={isDrawingBox}
+                isTracking={isTracking}
+                trackingProgress={trackingProgress}
+                trackingError={trackingError}
+                trackingResult={trackingResult}
+                manualAnchors={manualAnchors}
+                showTrail={showTrail}
+                groundTruth={groundTruth}
+                onToggleDrawBox={() => {
+                  setIsPlaying(false);
+                  setIsDrawingBox((drawing) => !drawing);
+                }}
+                onClearSelection={resetTrackingState}
+                onToggleEmptyFrame={() =>
+                  setEmptyFrameIndex((prev) => (prev === currentIndex ? null : currentIndex))
+                }
+                onTrackPosition={() => void runTracking()}
+                onCancelTracking={() => {
+                  clientRef.current?.cancelTracking();
+                  setIsTracking(false);
+                  setTrackingProgress(null);
+                }}
+                onRetrackFromCurrent={() => void runTracking({ startFromFrameIndex: currentIndex })}
+                onJumpToFrame={handleSelectFrameIndex}
+                onToggleTrail={() => setShowTrail((shown) => !shown)}
+              />
+
+              <ClipInspector
+                metadata={clip.metadata}
+                groundTruth={groundTruth}
+                onOpenTestLab={() => navigate('test-lab')}
+              />
+            </div>
+          </div>
         </main>
       ) : (
         <StartScreen
