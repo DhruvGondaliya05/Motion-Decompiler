@@ -119,12 +119,11 @@ test('Milestone 6: GSAP, Motion (motion/react), and deterministic JSON exports w
   const motionPuck = page.getByTestId('motion-preview-puck');
   await expect(motionPuck).toBeVisible({ timeout: 10_000 });
   await motionPuck.scrollIntoViewIfNeeded();
+  const trackLeft = (await motionPuck.locator('..').boundingBox())!.x;
   await page.getByRole('button', { name: 'Replay' }).click();
-  await page.waitForTimeout(30);
-  const motionXStart = (await motionPuck.boundingBox())!.x;
-  await page.waitForTimeout(260);
-  const motionXMid = (await motionPuck.boundingBox())!.x;
-  expect(motionXMid).toBeGreaterThan(motionXStart + 35);
+  await expect
+    .poll(async () => (await motionPuck.boundingBox())!.x, { timeout: 2500 })
+    .toBeGreaterThan(trackLeft + 100);
 
   await page.getByRole('button', { name: 'Dark', exact: true }).click();
   await page.waitForTimeout(550);

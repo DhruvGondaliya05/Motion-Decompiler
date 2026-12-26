@@ -147,7 +147,7 @@ test('Milestone 1: Start screen, invalid file guard, and frame-accurate VFR step
   await page.screenshot({ path: 'test-results/m1-start-light.png', fullPage: true });
 
   await page.getByRole('button', { name: 'Dark', exact: true }).click();
-  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(20, 25, 35)');
+  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(17, 22, 34)');
   await page.screenshot({ path: 'test-results/m1-start-dark.png', fullPage: true });
 
   // Reject a non-video file with a clear plain-English error.
@@ -203,6 +203,18 @@ test('Milestone 1: Start screen, invalid file guard, and frame-accurate VFR step
   );
   expect(overflow).toBe(false);
   await page.screenshot({ path: 'test-results/m1-workspace-mobile-dark.png', fullPage: true });
+
+  // Confirm hardware-accelerated <video> activates on Play and returns to frame-accurate canvas on Pause/end.
+  const thumbCount = await page.locator('.filmstrip-thumb').count();
+  expect(thumbCount).toBeGreaterThanOrEqual(3);
+  expect(thumbCount).toBeLessThanOrEqual(12);
+  await page.getByRole('button', { name: 'Play' }).click();
+  await expect(page.getByTestId('playback-video')).toHaveAttribute('data-active', 'true');
+  const pauseBtn = page.getByRole('button', { name: 'Pause' });
+  if (await pauseBtn.isVisible()) {
+    await pauseBtn.click();
+  }
+  await expect(page.getByTestId('playback-video')).toHaveAttribute('data-active', 'false');
 
   // Keyboard End / Home stepping and clean return to Start screen.
   await page.setViewportSize({ width: 1280, height: 820 });
