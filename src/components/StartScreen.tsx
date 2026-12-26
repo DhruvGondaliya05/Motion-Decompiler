@@ -165,7 +165,7 @@ export function StartScreen({
             </li>
             <li>
               <strong>3. Check the ghost overlay and copy code.</strong> Scrub the curve graph to
-              verify fit error in pixels and percent, then export CSS, GSAP, Motion, or JSON.
+              inspect estimated fit error in pixels and percent, then export CSS, GSAP, Motion, or JSON.
             </li>
           </ol>
         </div>
@@ -179,9 +179,9 @@ export function StartScreen({
             <li>Record at 60 fps when possible for sharper snaps and bounces.</li>
           </ul>
           <p className="editorial-note">
-            For live websites you can open directly, browser DevTools shows exact source values.
-            Motion Decompiler is built for phone recordings, native apps, and prototype videos where
-            all you have is a clip.
+            For live websites you can open directly, browser DevTools reads the live style values
+            directly. Motion Decompiler is built for phone recordings, native apps, and prototype
+            videos where all you have is a clip.
           </p>
         </div>
       </section>

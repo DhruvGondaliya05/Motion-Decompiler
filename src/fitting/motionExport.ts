@@ -144,6 +144,10 @@ export function buildMotionExport(
   const opacityTo = motion.opacityAxis
     ? roundNum(Math.max(0, Math.min(1, motion.opacityAxis.prepared.endValue)), 3)
     : 1;
+  const partialComment = motion.isPartial
+    ? `// PARTIAL ESTIMATE — ${motion.endNotVisible && motion.startNotVisible ? "start and end of motion aren't visible" : motion.endNotVisible ? "end of motion isn't visible (element lost while moving)" : "start of motion isn't visible"}. Covers visible frames only.\n`
+    : '';
+  const partialPrefix = motion.isPartial ? 'Partial — ' : '';
 
   if (motion.mode === 'separate-xy' && motion.xAxis && motion.yAxis) {
     const dx = roundNum(motion.xAxis.prepared.distancePx / recScale, 1);
@@ -173,7 +177,7 @@ export function buildMotionExport(
       );
     }
 
-    const code = [
+    const code = partialComment + [
       `import { motion } from "motion/react";`,
       ``,
       `// X and Y use different curves -> value-specific transitions`,
@@ -190,7 +194,7 @@ export function buildMotionExport(
     return {
       code,
       preview: {
-        label: 'Motion (separate X/Y transitions)',
+        label: `${partialPrefix}Motion (separate X/Y transitions)`,
         isKeyframeLinear: false,
         distanceXCssPx: dx,
         distanceYCssPx: dy,
@@ -252,7 +256,7 @@ export function buildMotionExport(
         ? `// cubic-bezier array matching CSS easing`
         : `// linear() fallback mapped to Motion keyframes + times`;
 
-  const code = [
+  const code = partialComment + [
     `import { motion } from "motion/react";`,
     ``,
     note,
@@ -268,11 +272,12 @@ export function buildMotionExport(
     code,
     preview: {
       label:
-        selectedChoice === 'spring'
+        partialPrefix +
+        (selectedChoice === 'spring'
           ? 'Motion (spring)'
           : selectedChoice === 'bezier'
             ? 'Motion (cubic-bezier)'
-            : 'Motion (linear keyframes)',
+            : 'Motion (linear keyframes)'),
       isKeyframeLinear,
       distanceXCssPx: dx,
       distanceYCssPx: dy,

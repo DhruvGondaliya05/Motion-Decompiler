@@ -39,18 +39,20 @@ export function prepareAxisSignal(
   trackedPoints: readonly TrackedPoint[],
   axis: AxisName,
 ): PreparedAxis {
-  const usable = trackedPoints
-    .filter((pt) => {
-      if (pt.status === 'low-confidence' || !Number.isFinite(pt.timestamp)) {
-        return false;
-      }
-      if (axis === 'opacity') {
-        return pt.opacity !== null && Number.isFinite(pt.opacity);
-      }
-      return pt.status !== 'low-opacity';
-    })
+  const allSorted = trackedPoints
+    .filter((pt) => Number.isFinite(pt.timestamp))
     .slice()
     .sort((a, b) => a.timestamp - b.timestamp);
+
+  const usable = allSorted.filter((pt) => {
+    if (pt.status === 'low-confidence') {
+      return false;
+    }
+    if (axis === 'opacity') {
+      return pt.opacity !== null && Number.isFinite(pt.opacity);
+    }
+    return pt.status !== 'low-opacity';
+  });
 
   const values = usable.map((pt) => {
     if (axis === 'x') return pt.x;
@@ -80,8 +82,31 @@ export function prepareAxisSignal(
       hasSecondaryOscillation: false,
       peakProgress: 0,
       peakTimeSec: null,
+      endNotVisible: false,
+      startNotVisible: false,
+      lastVisibleFrameIndex: usable[usable.length - 1]?.frameIndex ?? null,
+      lastVisibleTimestampSec: usable[usable.length - 1]?.timestamp ?? null,
+      firstVisibleFrameIndex: usable[0]?.frameIndex ?? null,
+      firstVisibleTimestampSec: usable[0]?.timestamp ?? null,
+      hasHiddenOpacityStart: false,
+      hiddenOpacityStartSec: null,
     };
   }
+
+  const firstUsable = usable[0]!;
+  const lastUsable = usable[usable.length - 1]!;
+  const trailingLowConf = allSorted.filter(
+    (pt) => pt.timestamp > lastUsable.timestamp && pt.status === 'low-confidence',
+  );
+  const leadingLowConf = allSorted.filter(
+    (pt) => pt.timestamp < firstUsable.timestamp && pt.status === 'low-confidence',
+  );
+  const leadingLowOpacity =
+    axis !== 'opacity'
+      ? allSorted.filter(
+          (pt) => pt.timestamp < firstUsable.timestamp && pt.status === 'low-opacity',
+        )
+      : [];
 
   const rawNoise = estimateStillNoise(values, isUnitAxis);
   const noiseStdDev = isUnitAxis ? Math.min(rawNoise, 0.05) : rawNoise;
@@ -104,6 +129,24 @@ export function prepareAxisSignal(
   // taking their median would invent a false midpoint start and turn earlier frames negative.
   const headIsStill = headRange <= stillTol;
   const tailIsStill = tailRange <= stillTol;
+  const recentTailCount = Math.min(4, values.length - 1);
+  const recentTailRange =
+    recentTailCount > 0
+      ? Math.max(...values.slice(values.length - recentTailCount - 1)) -
+        Math.min(...values.slice(values.length - recentTailCount - 1))
+      : 0;
+  const endNotVisible =
+    (trailingLowConf.length >= 2 ||
+      (trailingLowConf.length >= 1 && lastUsable.status === 'partial-edge')) &&
+    (lastUsable.status === 'partial-edge' || !tailIsStill || recentTailRange > stillTol);
+  const startNotVisible =
+    leadingLowConf.length >= 2 && (firstUsable.status === 'partial-edge' || !headIsStill);
+  const hasHiddenOpacityStart =
+    axis !== 'opacity' && !headIsStill && leadingLowOpacity.length > 0;
+  const hiddenOpacityStartSec = hasHiddenOpacityStart
+    ? leadingLowOpacity[leadingLowOpacity.length - 1]!.timestamp
+    : null;
+
   const startValue = headIsStill ? computeMedian(headSlice) : values[0]!;
   const endValue = tailIsStill ? computeMedian(tailSlice) : values[values.length - 1]!;
   const distancePx = endValue - startValue;
@@ -118,8 +161,8 @@ export function prepareAxisSignal(
     : Math.max(2.0, 6 * noiseStdDev);
   const hasMotion = !isRoundTrip && Math.abs(distancePx) > motionThreshold;
 
-  const firstTs = usable[0]!.timestamp;
-  const lastTs = usable[usable.length - 1]!.timestamp;
+  const firstTs = firstUsable.timestamp;
+  const lastTs = lastUsable.timestamp;
 
   if (!hasMotion) {
     const points: SignalPoint[] = usable.map((pt, i) => ({
@@ -147,6 +190,14 @@ export function prepareAxisSignal(
       hasSecondaryOscillation: false,
       peakProgress: 0,
       peakTimeSec: null,
+      endNotVisible: false,
+      startNotVisible: false,
+      lastVisibleFrameIndex: lastUsable.frameIndex,
+      lastVisibleTimestampSec: lastUsable.timestamp,
+      firstVisibleFrameIndex: firstUsable.frameIndex,
+      firstVisibleTimestampSec: firstUsable.timestamp,
+      hasHiddenOpacityStart: false,
+      hiddenOpacityStartSec: null,
     };
   }
 
@@ -259,5 +310,13 @@ export function prepareAxisSignal(
     hasSecondaryOscillation,
     peakProgress: Number.isFinite(peakProgress) ? peakProgress : 1,
     peakTimeSec,
+    endNotVisible,
+    startNotVisible,
+    lastVisibleFrameIndex: lastUsable.frameIndex,
+    lastVisibleTimestampSec: lastUsable.timestamp,
+    firstVisibleFrameIndex: firstUsable.frameIndex,
+    firstVisibleTimestampSec: firstUsable.timestamp,
+    hasHiddenOpacityStart,
+    hiddenOpacityStartSec,
   };
 }

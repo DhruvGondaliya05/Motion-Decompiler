@@ -31,9 +31,12 @@ interface TrackingPanelProps {
   readonly manualAnchors: readonly ManualAnchor[];
   readonly showTrail: boolean;
   readonly groundTruth: GroundTruthManifest | null;
+  readonly endNotVisible: boolean;
+  readonly partialReason: string | null;
   readonly onToggleDrawBox: () => void;
   readonly onClearSelection: () => void;
   readonly onToggleEmptyFrame: () => void;
+  readonly onUseEmptyFrameAndRetrack: (frameIndex: number) => void;
   readonly onToggleTrackScale: () => void;
   readonly onTrackPosition: () => void;
   readonly onCancelTracking: () => void;
@@ -57,9 +60,12 @@ export function TrackingPanel({
   manualAnchors,
   showTrail,
   groundTruth,
+  endNotVisible,
+  partialReason,
   onToggleDrawBox,
   onClearSelection,
   onToggleEmptyFrame,
+  onUseEmptyFrameAndRetrack,
   onToggleTrackScale,
   onTrackPosition,
   onCancelTracking,
@@ -138,6 +144,15 @@ export function TrackingPanel({
   // Compact post-track layout so Step 3 (ExportPanel) sits right inside the main desktop viewport.
   if (trackingResult) {
     const lowCount = trackingResult.lowConfidenceFrameIndices.length;
+    const invisibleFrames =
+      trackingResult.emptyFrameIndex === null
+        ? trackingResult.invisibleCandidateFrameIndices
+        : [];
+    const invisibleSet = new Set(invisibleFrames);
+    const manualCheckFrames = trackingResult.lowConfidenceFrameIndices.filter(
+      (idx) => !invisibleSet.has(idx),
+    );
+    const firstInvisible = invisibleFrames[0];
     return (
       <section className="rail-section" aria-label="Position, scale, and opacity tracking">
         <div className="rail-header">
@@ -147,6 +162,10 @@ export function TrackingPanel({
                 <IconCheck size={14} />
                 <span>Tracked cleanly</span>
               </span>
+            ) : endNotVisible ? (
+              <span className="status-dot-warn">End not visible</span>
+            ) : invisibleFrames.length > 0 && manualCheckFrames.length === 0 ? (
+              <span className="status-dot-warn">Empty frame needed</span>
             ) : (
               <span className="status-dot-low">{lowCount} low-confidence</span>
             )}
@@ -212,13 +231,49 @@ export function TrackingPanel({
           </div>
         ) : null}
 
-        {lowCount > 0 ? (
+        {invisibleFrames.length > 0 && firstInvisible !== undefined ? (
+          <div className="warn-callout-box" data-testid="empty-frame-suggestion">
+            <p className="warn-callout-title">
+              Item looks invisible on {invisibleFrames.length} frame(s)
+            </p>
+            <p className="warn-callout-body">
+              Mark an empty background frame (such as frame {firstInvisible + 1}) so Motion
+              Decompiler can measure opacity and ignore blank frames.
+            </p>
+            <div className="compact-action-row">
+              <button
+                type="button"
+                className="secondary-button button-compact button-full"
+                disabled={isTracking}
+                onClick={() => onUseEmptyFrameAndRetrack(firstInvisible)}
+              >
+                Mark frame {firstInvisible + 1} as empty &amp; track again
+              </button>
+              <button
+                type="button"
+                className="ghost-button button-compact"
+                onClick={() => onJumpToFrame(firstInvisible)}
+              >
+                Jump to F{firstInvisible + 1}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {endNotVisible && partialReason ? (
+          <div className="warn-callout-box" data-testid="tracking-end-missing">
+            <p className="warn-callout-title">Element left the frame while moving</p>
+            <p className="warn-callout-body">{partialReason}</p>
+          </div>
+        ) : null}
+
+        {manualCheckFrames.length > 0 && !endNotVisible ? (
           <div className="low-conf-box">
             <p className="low-conf-title">
-              {lowCount} frame(s) need a check. Drag the box on the video to fix.
+              {manualCheckFrames.length} frame(s) need a check. Drag the box on the video to fix.
             </p>
             <div className="low-conf-chips">
-              {trackingResult.lowConfidenceFrameIndices.slice(0, 12).map((frameIdx) => (
+              {manualCheckFrames.slice(0, 12).map((frameIdx) => (
                 <button
                   key={frameIdx}
                   type="button"
@@ -228,8 +283,8 @@ export function TrackingPanel({
                   F{frameIdx + 1}
                 </button>
               ))}
-              {lowCount > 12 ? (
-                <span className="mono-meta">+{lowCount - 12} more</span>
+              {manualCheckFrames.length > 12 ? (
+                <span className="mono-meta">+{manualCheckFrames.length - 12} more</span>
               ) : null}
             </div>
           </div>

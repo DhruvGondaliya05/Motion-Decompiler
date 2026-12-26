@@ -147,7 +147,7 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
             Test Lab
           </h1>
           <p className="lab-subtitle">
-            Generate MP4 or WebM videos with known exact motion right in your browser, then open
+            Generate MP4 or WebM videos with known target motion right in your browser, then open
             them to check how closely Motion Decompiler recovers every value.
           </p>
         </div>

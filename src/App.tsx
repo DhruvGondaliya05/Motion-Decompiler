@@ -248,7 +248,8 @@ export function App() {
         replaceVideoUrl(URL.createObjectURL(file));
         setClip(loaded);
         setGroundTruth(attachedTruth);
-        setCurrentIndex(0);
+        // Open clips on the last frame where UI animations normally finish at rest.
+        setCurrentIndex(Math.max(0, loaded.frames.length - 1));
       } catch (error) {
         if (error instanceof Error && error.message === 'Replaced by a newer clip.') {
           return;
@@ -443,7 +444,7 @@ export function App() {
   );
 
   const runTracking = useCallback(
-    async (options?: { startFromFrameIndex?: number }) => {
+    async (options?: { startFromFrameIndex?: number; emptyFrameIndexOverride?: number | null }) => {
       const client = clientRef.current;
       if (!client || !clip || !refBox || refFrameIndex === null) {
         return;
@@ -459,6 +460,10 @@ export function App() {
         detail: 'Preparing tracker…',
       });
 
+      const resolvedEmptyIndex =
+        options?.emptyFrameIndexOverride !== undefined
+          ? options.emptyFrameIndexOverride
+          : emptyFrameIndex;
       const isPartialRetrack = options?.startFromFrameIndex !== undefined;
       const startFrom = options?.startFromFrameIndex;
       const direction =
@@ -473,7 +478,7 @@ export function App() {
           {
             refFrameIndex,
             refBox,
-            emptyFrameIndex,
+            emptyFrameIndex: resolvedEmptyIndex,
             trackScale,
             anchors: manualAnchors,
             ...(isPartialRetrack && startFrom !== undefined
@@ -715,7 +720,9 @@ export function App() {
                 onManualDragCenter={handleManualDragCenter}
                 onPlaybackTime={handlePlaybackTime}
                 onPlaybackEnded={handlePlaybackEnded}
+                onJumpToStart={() => handleSelectFrameIndex(0)}
                 onJumpToEnd={() => handleSelectFrameIndex(clip.frames.length - 1)}
+                frameCount={clip.frames.length}
               />
 
               <Timeline
@@ -783,6 +790,8 @@ export function App() {
                 manualAnchors={manualAnchors}
                 showTrail={showTrail}
                 groundTruth={groundTruth}
+                endNotVisible={motionFit?.endNotVisible ?? false}
+                partialReason={motionFit?.partialReason ?? null}
                 onToggleDrawBox={() => {
                   setIsPlaying(false);
                   setIsDrawingBox((drawing) => !drawing);
@@ -791,6 +800,10 @@ export function App() {
                 onToggleEmptyFrame={() =>
                   setEmptyFrameIndex((prev) => (prev === currentIndex ? null : currentIndex))
                 }
+                onUseEmptyFrameAndRetrack={(frameIndex) => {
+                  setEmptyFrameIndex(frameIndex);
+                  void runTracking({ emptyFrameIndexOverride: frameIndex });
+                }}
                 onToggleTrackScale={() => setTrackScale((enabled) => !enabled)}
                 onTrackPosition={() => void runTracking()}
                 onCancelTracking={() => {

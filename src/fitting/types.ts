@@ -28,6 +28,14 @@ export interface PreparedAxis {
   readonly hasSecondaryOscillation: boolean;
   readonly peakProgress: number;
   readonly peakTimeSec: number | null;
+  readonly endNotVisible: boolean;
+  readonly startNotVisible: boolean;
+  readonly lastVisibleFrameIndex: number | null;
+  readonly lastVisibleTimestampSec: number | null;
+  readonly firstVisibleFrameIndex: number | null;
+  readonly firstVisibleTimestampSec: number | null;
+  readonly hasHiddenOpacityStart: boolean;
+  readonly hiddenOpacityStartSec: number | null;
 }
 
 export interface FitResidual {
@@ -115,6 +123,10 @@ export interface MotionFitResult {
   readonly scaleAxis: AxisFitResult | null;
   readonly opacityAxis: AxisFitResult | null;
   readonly combinedCurveDiffPct: number | null;
+  readonly isPartial: boolean;
+  readonly endNotVisible: boolean;
+  readonly startNotVisible: boolean;
+  readonly partialReason: string | null;
   readonly notes: readonly string[];
 }
 

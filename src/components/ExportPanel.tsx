@@ -238,15 +238,29 @@ export function ExportPanel({
           <span className="step-circle">3</span>
           <h2 className="inspector-title">Copy your code</h2>
         </div>
-        <span className="timing-badge" data-testid="fit-recommendation">
-          Rec:{' '}
-          {recommendation === 'bezier'
-            ? 'Bezier'
-            : recommendation === 'spring'
-              ? 'Spring'
-              : 'linear()'}
-        </span>
+        <div className="export-header-badges">
+          {motionFit.isPartial ? (
+            <span className="timing-badge" data-vfr="true" data-testid="partial-export-badge">
+              Partial
+            </span>
+          ) : null}
+          <span className="timing-badge" data-testid="fit-recommendation">
+            Rec:{' '}
+            {recommendation === 'bezier'
+              ? 'Bezier'
+              : recommendation === 'spring'
+                ? 'Spring'
+                : 'linear()'}
+          </span>
+        </div>
       </div>
+
+      {motionFit.isPartial && motionFit.partialReason ? (
+        <div className="warn-callout-box" role="note" data-testid="partial-motion-warning">
+          <p className="warn-callout-title">Partial estimate</p>
+          <p className="warn-callout-body">{motionFit.partialReason}</p>
+        </div>
+      ) : null}
 
       <p className="tracking-hint">{recommendationReason}</p>
 
@@ -321,7 +335,9 @@ export function ExportPanel({
 
       <div className="code-block-wrap">
         <div className="code-block-header">
-          <span className="unit-label">{activeTabLabel} snippet</span>
+          <span className="unit-label">
+            {motionFit.isPartial ? `Partial ${activeTabLabel} snippet` : `${activeTabLabel} snippet`}
+          </span>
           <div className="code-block-actions">
             {format === 'json' ? (
               <button
@@ -407,7 +423,7 @@ export function ExportPanel({
               >
                 <div className="candidate-top">
                   <span className="candidate-name">
-                    Exact path (linear()){recommendation === 'linear' ? ' — best fit' : ''}
+                    Measured path (linear()){recommendation === 'linear' ? ' — best fit' : ''}
                   </span>
                   <span className="mono-num candidate-err">
                     {linear.avgErrorPct.toFixed(2)}% err
@@ -471,7 +487,7 @@ export function ExportPanel({
           <ol className="how-solved-list">
             <li>
               <strong>1. Read real frame times:</strong> Scanned {metadata.frameCount} frames using
-              their exact timestamps ({metadata.timing.isVariableFrameRate ? 'variable' : 'steady'}{' '}
+              their measured timestamps ({metadata.timing.isVariableFrameRate ? 'variable' : 'steady'}{' '}
               rate).
             </li>
             <li>
@@ -480,12 +496,12 @@ export function ExportPanel({
             </li>
             <li>
               <strong>3. Fitted the simplest curve:</strong> Tested smooth bezier, damped spring,
-              and exact path models and highlighted{' '}
+              and measured path models and highlighted{' '}
               {recommendation === 'bezier'
                 ? 'smooth bezier'
                 : recommendation === 'spring'
                   ? 'damped spring'
-                  : 'exact linear() path'}
+                  : 'measured linear() path'}
               .
             </li>
           </ol>

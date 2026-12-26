@@ -1819,6 +1819,42 @@ input {
   color: var(--danger);
 }
 
+.status-dot-warn {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--warn-ink);
+}
+
+.export-header-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.warn-callout-box {
+  padding: 9px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--warn-rule);
+  background-color: var(--warn-bg);
+  color: var(--warn-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.warn-callout-title {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.warn-callout-body {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.42;
+}
+
 .compact-action-row,
 .tracking-run-row {
   display: flex;

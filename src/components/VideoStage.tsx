@@ -31,7 +31,9 @@ interface VideoStageProps {
   readonly onManualDragCenter: (frameIndex: number, centerX: number, centerY: number) => void;
   readonly onPlaybackTime: (timeSec: number) => void;
   readonly onPlaybackEnded: () => void;
+  readonly onJumpToStart: () => void;
   readonly onJumpToEnd: () => void;
+  readonly frameCount: number;
 }
 
 interface DragState {
@@ -64,7 +66,9 @@ export function VideoStage({
   onManualDragCenter,
   onPlaybackTime,
   onPlaybackEnded,
+  onJumpToStart,
   onJumpToEnd,
+  frameCount,
 }: VideoStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -370,7 +374,10 @@ export function VideoStage({
           }
         : {
             step: 'Step 1',
-            text: 'Go to a sharp resting frame (usually the end), then click “Draw box”.',
+            text:
+              currentFrame.index === frameCount - 1
+                ? 'Opened on the last frame. Click “Draw box” around the resting item, or step to another frame.'
+                : 'Go to a sharp resting frame (usually the end), then click “Draw box”.',
           };
 
   return (
@@ -380,14 +387,24 @@ export function VideoStage({
           <span className="stage-guide-step">{guide.step}</span>
           {guide.text}
         </span>
-        {!refBox && !isDrawingBox && currentFrame.index < metadata.frameCount - 1 ? (
-          <button
-            type="button"
-            className="ghost-button button-compact"
-            onClick={onJumpToEnd}
-          >
-            Jump to last frame
-          </button>
+        {!refBox && !isDrawingBox && frameCount > 1 ? (
+          currentFrame.index < frameCount - 1 ? (
+            <button
+              type="button"
+              className="ghost-button button-compact"
+              onClick={onJumpToEnd}
+            >
+              Jump to last frame
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="ghost-button button-compact"
+              onClick={onJumpToStart}
+            >
+              Jump to first frame
+            </button>
+          )
         ) : null}
       </div>
       <div className="stage-mat" data-zoom={zoom}>

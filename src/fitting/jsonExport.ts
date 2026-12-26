@@ -151,6 +151,10 @@ export function buildJsonExport(params: BuildJsonExportParams): string {
     })),
     fit: {
       mode: motion.mode,
+      isPartial: motion.isPartial,
+      endNotVisible: motion.endNotVisible,
+      startNotVisible: motion.startNotVisible,
+      partialReason: motion.partialReason,
       primaryAxis: motion.primary?.axis ?? null,
       selectedAxis: activeAxis.axis,
       selectedChoice,

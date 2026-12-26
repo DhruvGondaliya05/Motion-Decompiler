@@ -87,13 +87,17 @@ export function buildCssExport(
   const scaleTo = motion.scaleAxis ? motion.scaleAxis.prepared.endValue : 1;
   const opacityFrom = motion.opacityAxis ? Math.max(0, Math.min(1, motion.opacityAxis.prepared.startValue)) : 1;
   const opacityTo = motion.opacityAxis ? Math.max(0, Math.min(1, motion.opacityAxis.prepared.endValue)) : 1;
+  const partialComment = motion.isPartial
+    ? `/* PARTIAL ESTIMATE — ${motion.endNotVisible && motion.startNotVisible ? "start and end of motion aren't visible" : motion.endNotVisible ? "end of motion isn't visible (element lost while moving)" : "start of motion isn't visible"}. Covers visible frames only. */\n`
+    : '';
+  const partialPrefix = motion.isPartial ? 'Partial — ' : '';
 
   if (motion.mode === 'separate-xy' && motion.xAxis && motion.yAxis) {
     const dx = motion.xAxis.prepared.distancePx / scale;
     const dy = motion.yAxis.prepared.distancePx / scale;
     const tx = resolveCssTiming(motion.xAxis, motion.xAxis.recommendation, slowMo);
     const ty = resolveCssTiming(motion.yAxis, motion.yAxis.recommendation, slowMo);
-    const code = [
+    const code = partialComment + [
       `/* X and Y use different curves -> two nested wrappers (scale ${scale}x, slow-mo ${slowMo}x) */`,
       tx.comment,
       `.motion-x {`,
@@ -117,7 +121,7 @@ export function buildCssExport(
     return {
       code,
       preview: {
-        label: 'Separate X/Y (preview shows X axis)',
+        label: `${partialPrefix}Separate X/Y (preview shows X axis)`,
         distanceXCssPx: dx,
         distanceYCssPx: 0,
         scaleFrom,
@@ -149,7 +153,7 @@ export function buildCssExport(
     toLines.push(`    opacity: ${round(opacityTo, 3)};`);
   }
 
-  const code = [
+  const code = partialComment + [
     timing.comment,
     `/* Recording scale: ${scale}x · Slow-motion factor: ${slowMo}x */`,
     `.motion-element {`,
@@ -170,11 +174,12 @@ export function buildCssExport(
     code,
     preview: {
       label:
-        selectedChoice === 'bezier'
+        partialPrefix +
+        (selectedChoice === 'bezier'
           ? 'cubic-bezier'
           : selectedChoice === 'spring'
             ? 'spring (CSS linear())'
-            : 'CSS linear()',
+            : 'CSS linear()'),
       distanceXCssPx: dx,
       distanceYCssPx: dy,
       scaleFrom,

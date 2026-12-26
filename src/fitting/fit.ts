@@ -322,24 +322,124 @@ function chooseRecommendation(
   };
 }
 
-export function fitSingleAxis(
-  trackedPoints: readonly TrackedPoint[],
-  axis: 'x' | 'y' | 'scale' | 'opacity',
-): AxisFitResult {
-  const prepared = prepareAxisSignal(trackedPoints, axis);
+function fitPreparedAxis(prepared: PreparedAxis): AxisFitResult {
   const bezier = fitBezier(prepared);
   const spring = fitSpring(prepared);
   const linear = fitLinearFallback(prepared);
   const { choice, reason } = chooseRecommendation(prepared, bezier, spring);
 
   return {
-    axis,
+    axis: prepared.axis,
     prepared,
     bezier,
     spring,
     linear,
     recommendation: choice,
     recommendationReason: reason,
+  };
+}
+
+export function fitSingleAxis(
+  trackedPoints: readonly TrackedPoint[],
+  axis: 'x' | 'y' | 'scale' | 'opacity',
+): AxisFitResult {
+  const prepared = prepareAxisSignal(trackedPoints, axis);
+  return fitPreparedAxis(prepared);
+}
+
+/**
+ * When an element fades in while scaling/moving, the first low-opacity frames are hidden so
+ * the raw visible start value is already partway through the transition. Using the synced
+ * opacity fit (which observes the full 0 -> 1 ramp), solve least-squares `v0` strictly over
+ * the real measured visible frames. Never invents data points; accepts only when consistent.
+ */
+function maybeRecoverHiddenFadeStart(
+  prepared: PreparedAxis,
+  opacityAxis: AxisFitResult | null,
+): PreparedAxis {
+  if (!prepared.hasHiddenOpacityStart || !opacityAxis || prepared.fitPoints.length < 4) {
+    return prepared;
+  }
+
+  const opChoice = opacityAxis.recommendation;
+  const opT0 =
+    opChoice === 'bezier'
+      ? opacityAxis.bezier.t0Sec
+      : opChoice === 'spring'
+        ? opacityAxis.spring.t0Sec
+        : opacityAxis.linear.t0Sec;
+  const opDur =
+    opChoice === 'bezier'
+      ? opacityAxis.bezier.durationSec
+      : opChoice === 'spring'
+        ? opacityAxis.spring.settleDurationSec
+        : opacityAxis.linear.durationSec;
+  const firstVisibleTs = prepared.points[0]?.timestamp ?? 0;
+  if (opT0 > firstVisibleTs + 0.025) {
+    return prepared;
+  }
+  const opSettle = opacityAxis.prepared.settleSec;
+  if (Math.abs(opSettle - prepared.settleSec) > Math.max(0.08, 0.25 * opDur)) {
+    return prepared;
+  }
+
+  const v1 = prepared.endValue;
+  let num = 0;
+  let den = 0;
+  let sampleCount = 0;
+  for (const pt of prepared.fitPoints) {
+    const p = evaluateChoiceAt(opacityAxis, opChoice, pt.timestamp);
+    if (p >= 0.98) continue;
+    const oneMinusP = 1 - p;
+    num += (v1 - pt.value) * oneMinusP;
+    den += oneMinusP * oneMinusP;
+    sampleCount += 1;
+  }
+  if (sampleCount < 3 || den < 1e-4) {
+    return prepared;
+  }
+
+  const v0 = v1 - num / den;
+  const newDist = v1 - v0;
+  if (
+    !Number.isFinite(v0) ||
+    Math.sign(newDist) !== Math.sign(prepared.distancePx) ||
+    Math.abs(newDist) <= Math.abs(prepared.distancePx)
+  ) {
+    return prepared;
+  }
+
+  let sqErr = 0;
+  for (const pt of prepared.fitPoints) {
+    const p = evaluateChoiceAt(opacityAxis, opChoice, pt.timestamp);
+    const predVal = v0 + p * newDist;
+    const err = (pt.value - predVal) / newDist;
+    sqErr += err * err;
+  }
+  const rmsErrPct = Math.sqrt(sqErr / prepared.fitPoints.length) * 100;
+  if (rmsErrPct > 2.5) {
+    return prepared;
+  }
+
+  const updatedPoints = prepared.points.map((pt) => ({
+    ...pt,
+    progress: (pt.value - v0) / newDist,
+  }));
+  const updatedFitPoints = prepared.fitPoints.map((pt) => ({
+    ...pt,
+    progress: (pt.value - v0) / newDist,
+  }));
+  const firstMoveSec = Math.min(prepared.firstMoveSec, opT0, prepared.hiddenOpacityStartSec ?? opT0);
+  const activeSpanSec = Math.max(0.05, prepared.settleSec - firstMoveSec);
+
+  return {
+    ...prepared,
+    startValue: v0,
+    distancePx: newDist,
+    firstMoveSec,
+    activeSpanSec,
+    points: updatedPoints,
+    fitPoints: updatedFitPoints,
   };
 }
 
@@ -406,6 +506,10 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
       scaleAxis: null,
       opacityAxis: null,
       combinedCurveDiffPct: null,
+      isPartial: false,
+      endNotVisible: false,
+      startNotVisible: false,
+      partialReason: null,
       notes: [
         ...notes,
         'No movement, scale, or opacity change beyond tracking noise was detected.',
@@ -413,10 +517,17 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
     };
   }
 
-  const xAxis = prepX.hasMotion ? fitSingleAxis(trackedPoints, 'x') : null;
-  const yAxis = prepY.hasMotion ? fitSingleAxis(trackedPoints, 'y') : null;
-  const scaleAxis = prepScale.hasMotion ? fitSingleAxis(trackedPoints, 'scale') : null;
-  const opacityAxis = prepOpacity.hasMotion ? fitSingleAxis(trackedPoints, 'opacity') : null;
+  // Fit opacity first so visible frames of fade-in scale/position can recover hidden launch start.
+  const opacityAxis = prepOpacity.hasMotion ? fitPreparedAxis(prepOpacity) : null;
+  const xAxis = prepX.hasMotion
+    ? fitPreparedAxis(maybeRecoverHiddenFadeStart(prepX, opacityAxis))
+    : null;
+  const yAxis = prepY.hasMotion
+    ? fitPreparedAxis(maybeRecoverHiddenFadeStart(prepY, opacityAxis))
+    : null;
+  const scaleAxis = prepScale.hasMotion
+    ? fitPreparedAxis(maybeRecoverHiddenFadeStart(prepScale, opacityAxis))
+    : null;
 
   if (xAxis && xAxis.prepared.droppedRepeatCount > 0) {
     notes.push(
@@ -448,12 +559,46 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
     }
   }
 
+  const activeAxes = [xAxis, yAxis, scaleAxis, opacityAxis].filter(
+    (item): item is AxisFitResult => item !== null,
+  );
+  const endNotVisibleAxis = activeAxes.find((a) => a.prepared.endNotVisible) ?? null;
+  const startNotVisibleAxis = activeAxes.find((a) => a.prepared.startNotVisible) ?? null;
+  const endNotVisible = endNotVisibleAxis !== null;
+  const startNotVisible = startNotVisibleAxis !== null;
+  const isPartial = endNotVisible || startNotVisible;
+
+  let partialReason: string | null = null;
+  if (endNotVisibleAxis && startNotVisibleAxis) {
+    const startF = (startNotVisibleAxis.prepared.firstVisibleFrameIndex ?? 0) + 1;
+    const endF = (endNotVisibleAxis.prepared.lastVisibleFrameIndex ?? 0) + 1;
+    partialReason = `The start and end of this motion aren't visible (item tracked only from frame ${startF} to frame ${endF} while still moving). Code below is a partial estimate covering visible frames only.`;
+    notes.push(partialReason);
+  } else if (endNotVisibleAxis) {
+    const endF = (endNotVisibleAxis.prepared.lastVisibleFrameIndex ?? 0) + 1;
+    const endMs = ((endNotVisibleAxis.prepared.lastVisibleTimestampSec ?? 0) * 1000).toFixed(0);
+    partialReason = `The end of this motion isn't visible — the element was lost while still moving after frame ${endF} (${endMs} ms). Distance and duration below are a partial estimate covering visible frames only.`;
+    notes.push(partialReason);
+  } else if (startNotVisibleAxis) {
+    const startF = (startNotVisibleAxis.prepared.firstVisibleFrameIndex ?? 0) + 1;
+    const startMs = ((startNotVisibleAxis.prepared.firstVisibleTimestampSec ?? 0) * 1000).toFixed(0);
+    partialReason = `The start of this motion isn't visible — the element first appeared while already moving at frame ${startF} (${startMs} ms). Code below is a partial estimate covering visible frames only.`;
+    notes.push(partialReason);
+  }
+
   const primary: AxisFitResult =
     xAxis && yAxis
       ? Math.abs(xAxis.prepared.distancePx) >= Math.abs(yAxis.prepared.distancePx)
         ? xAxis
         : yAxis
-      : xAxis ?? yAxis ?? scaleAxis ?? opacityAxis!;
+      : xAxis ??
+        yAxis ??
+        (scaleAxis &&
+        opacityAxis &&
+        scaleAxis.prepared.hasHiddenOpacityStart &&
+        opacityAxis.bezier.rmsErrorPct < scaleAxis.bezier.rmsErrorPct
+          ? opacityAxis
+          : scaleAxis ?? opacityAxis!);
 
   return {
     mode,
@@ -463,6 +608,10 @@ export function fitTrackedMotion(trackedPoints: readonly TrackedPoint[]): Motion
     scaleAxis,
     opacityAxis,
     combinedCurveDiffPct,
+    isPartial,
+    endNotVisible,
+    startNotVisible,
+    partialReason,
     notes,
   };
 }

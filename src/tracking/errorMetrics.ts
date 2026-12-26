@@ -24,7 +24,9 @@ function findNearestTruth(point: TrackedPoint, manifest: GroundTruthManifest) {
 }
 
 /**
- * Compares tracked (x, y) centres against a Test Lab GroundTruthManifest by real timestamp.
+ * Compares tracked movement against a Test Lab GroundTruthManifest by real timestamp.
+ * Removes the constant box-draw offset at the reference frame (scaled by truth.scale / refScale)
+ * so practice scoring grades tracking accuracy instead of where the user drew the box.
  * Excludes low-opacity frames where the element is invisible while reporting their count honestly.
  */
 export function computePositionErrorSummary(
@@ -35,6 +37,13 @@ export function computePositionErrorSummary(
   if (points.length === 0 || manifest.frames.length === 0) {
     return null;
   }
+
+  const refPoint = points.find((p) => p.status === 'reference') ?? points[0]!;
+  const refMatch = findNearestTruth(refPoint, manifest);
+  const refScale = Math.max(0.05, refMatch.truth.scale);
+  const hasRefOffset = refMatch.diff <= maxTimestampDiffSec;
+  const boxOffsetX = hasRefOffset ? refPoint.x - refMatch.truth.x : 0;
+  const boxOffsetY = hasRefOffset ? refPoint.y - refMatch.truth.y : 0;
 
   let matchedFrames = 0;
   let lowConfidenceFrames = 0;
@@ -57,7 +66,10 @@ export function computePositionErrorSummary(
       continue;
     }
 
-    const err = Math.hypot(point.x - truth.x, point.y - truth.y);
+    const scaleRatio = truth.scale / refScale;
+    const expectedX = truth.x + boxOffsetX * scaleRatio;
+    const expectedY = truth.y + boxOffsetY * scaleRatio;
+    const err = Math.hypot(point.x - expectedX, point.y - expectedY);
     matchedFrames += 1;
     sumError += err;
     if (err >= worstErrorPx) {
@@ -91,6 +103,10 @@ export function computeScaleOpacityErrorSummary(
     return null;
   }
 
+  const refPoint = points.find((p) => p.status === 'reference') ?? points[0]!;
+  const refMatch = findNearestTruth(refPoint, manifest);
+  const refScale = Math.max(0.05, refMatch.truth.scale);
+
   let matchedScaleFrames = 0;
   let sumScaleErr = 0;
   let worstScaleErr = 0;
@@ -108,7 +124,8 @@ export function computeScaleOpacityErrorSummary(
     if (point.status === 'low-opacity') {
       lowOpacityHeldFrames += 1;
     } else {
-      const sErr = Math.abs(point.scale - truth.scale);
+      const expectedScale = truth.scale / refScale;
+      const sErr = Math.abs(point.scale - expectedScale);
       matchedScaleFrames += 1;
       sumScaleErr += sErr;
       if (sErr > worstScaleErr) worstScaleErr = sErr;
@@ -144,6 +161,7 @@ export function summarizeTrackingResult(params: {
   trackScale: boolean;
   maskKeptFraction: number | null;
   points: readonly TrackedPoint[];
+  invisibleCandidateFrameIndices?: readonly number[];
   elapsedMs: number;
 }): TrackingResult {
   const confidences = params.points.map((p) => p.confidence);
@@ -159,6 +177,7 @@ export function summarizeTrackingResult(params: {
 
   return {
     ...params,
+    invisibleCandidateFrameIndices: params.invisibleCandidateFrameIndices ?? [],
     minConfidence,
     medianConfidence,
     lowConfidenceFrameIndices,

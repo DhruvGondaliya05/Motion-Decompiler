@@ -138,6 +138,10 @@ export function buildGsapExport(
   const opacityTo = motion.opacityAxis
     ? Math.max(0, Math.min(1, motion.opacityAxis.prepared.endValue))
     : 1;
+  const partialComment = motion.isPartial
+    ? `// PARTIAL ESTIMATE — ${motion.endNotVisible && motion.startNotVisible ? "start and end of motion aren't visible" : motion.endNotVisible ? "end of motion isn't visible (element lost while moving)" : "start of motion isn't visible"}. Covers visible frames only.\n`
+    : '';
+  const partialPrefix = motion.isPartial ? 'Partial — ' : '';
 
   if (motion.mode === 'separate-xy' && motion.xAxis && motion.yAxis) {
     const dx = motion.xAxis.prepared.distancePx / recScale;
@@ -156,7 +160,7 @@ export function buildGsapExport(
       extraTo.push(['opacity', round(opacityTo, 3)]);
     }
 
-    const code = [
+    const code = partialComment + [
       `import { gsap } from "gsap";`,
       `import { CustomEase } from "gsap/CustomEase";`,
       ``,
@@ -192,7 +196,7 @@ export function buildGsapExport(
     return {
       code,
       preview: {
-        label: 'Separate X/Y (preview shows X curve)',
+        label: `${partialPrefix}Separate X/Y (preview shows X curve)`,
         svgPath: tx.svgPath,
         durationSec: Math.max(0.05, tx.durationSec),
         distanceXCssPx: dx,
@@ -231,7 +235,7 @@ export function buildGsapExport(
   toEntries.push(['duration', round(timing.durationSec, 3)]);
   toEntries.push(['ease', '"decompiledEase"']);
 
-  const code = [
+  const code = partialComment + [
     `import { gsap } from "gsap";`,
     `import { CustomEase } from "gsap/CustomEase";`,
     ``,
@@ -256,11 +260,12 @@ export function buildGsapExport(
     code,
     preview: {
       label:
-        selectedChoice === 'bezier'
+        partialPrefix +
+        (selectedChoice === 'bezier'
           ? 'GSAP CustomEase (bezier)'
           : selectedChoice === 'spring'
             ? 'GSAP CustomEase (spring)'
-            : 'GSAP CustomEase (linear)',
+            : 'GSAP CustomEase (linear)'),
       svgPath: timing.svgPath,
       durationSec: Math.max(0.05, timing.durationSec),
       distanceXCssPx: dx,
