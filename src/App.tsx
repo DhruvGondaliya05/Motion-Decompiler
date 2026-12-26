@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_NAME } from './appMeta';
 import { ClipInspector } from './components/ClipInspector';
+import { CurveGraphPanel } from './components/CurveGraphPanel';
+import { ExportPanel } from './components/ExportPanel';
 import { StartScreen } from './components/StartScreen';
 import { TestLabScreen } from './components/TestLabScreen';
 import { Timeline } from './components/Timeline';
 import { TrackingPanel } from './components/TrackingPanel';
 import { VideoStage } from './components/VideoStage';
+import { evaluateAxisFit, fitTrackedMotion } from './fitting/fit';
+import type { CssExportSettings, FitChoice } from './fitting/types';
 import { SAMPLE_CASE_ID, getTestCaseById } from './lab/cases';
 import type { GeneratedTestClip, GroundTruthManifest } from './lab/types';
 import { summarizeTrackingResult } from './tracking/errorMetrics';
@@ -82,6 +86,15 @@ export function App() {
   const [trackingError, setTrackingError] = useState<string | null>(null);
   const [showTrail, setShowTrail] = useState(true);
 
+  // Milestone 4: curve fitting & CSS export state
+  const [selectedAxisName, setSelectedAxisName] = useState<'x' | 'y'>('x');
+  const [selectedChoiceOverride, setSelectedChoiceOverride] = useState<FitChoice | null>(null);
+  const [showGhostOverlay, setShowGhostOverlay] = useState(true);
+  const [exportSettings, setExportSettings] = useState<CssExportSettings>({
+    recordingScale: 1,
+    slowMoFactor: 1,
+  });
+
   const resetTrackingState = useCallback(() => {
     clientRef.current?.cancelTracking();
     setIsDrawingBox(false);
@@ -93,7 +106,29 @@ export function App() {
     setIsTracking(false);
     setTrackingProgress(null);
     setTrackingError(null);
+    setSelectedChoiceOverride(null);
   }, []);
+
+  const motionFit = useMemo(
+    () => (trackingResult ? fitTrackedMotion(trackingResult.points) : null),
+    [trackingResult],
+  );
+
+  const activeAxisFit = useMemo(() => {
+    if (!motionFit || motionFit.mode === 'none') {
+      return null;
+    }
+    if (selectedAxisName === 'y' && motionFit.yAxis) {
+      return motionFit.yAxis;
+    }
+    if (selectedAxisName === 'x' && motionFit.xAxis) {
+      return motionFit.xAxis;
+    }
+    return motionFit.primary;
+  }, [motionFit, selectedAxisName]);
+
+  const selectedChoice: FitChoice =
+    selectedChoiceOverride ?? activeAxisFit?.recommendation ?? 'bezier';
 
   const navigate = useCallback((nextRoute: RouteId) => {
     setRoute(nextRoute);
@@ -368,6 +403,7 @@ export function App() {
     setManualAnchors([]);
     setTrackingResult(null);
     setTrackingError(null);
+    setSelectedChoiceOverride(null);
   }, []);
 
   const handleManualDragCenter = useCallback(
@@ -454,6 +490,7 @@ export function App() {
           },
           (progress) => setTrackingProgress(progress),
         );
+        setSelectedChoiceOverride(null);
         setTrackingResult(result);
       } catch (error) {
         if (error instanceof Error && error.message === 'Tracking cancelled.') {
@@ -517,8 +554,35 @@ export function App() {
     [currentIndex, trackingResult],
   );
 
-  const resolvedTheme = resolveTheme(preference, systemPrefersDark);
   const currentFrame = clip?.frames[currentIndex];
+
+  const ghostCenter = useMemo(() => {
+    if (!showGhostOverlay || !motionFit || !activeAxisFit || !currentFrame || !activeTrackPoint) {
+      return null;
+    }
+    const ts = currentFrame.timestamp;
+    const x = motionFit.xAxis
+      ? motionFit.xAxis.prepared.startValue +
+        evaluateAxisFit(
+          motionFit.xAxis,
+          motionFit.xAxis === activeAxisFit ? selectedChoice : motionFit.xAxis.recommendation,
+          ts,
+        ) *
+          motionFit.xAxis.prepared.distancePx
+      : activeTrackPoint.x;
+    const y = motionFit.yAxis
+      ? motionFit.yAxis.prepared.startValue +
+        evaluateAxisFit(
+          motionFit.yAxis,
+          motionFit.yAxis === activeAxisFit ? selectedChoice : motionFit.yAxis.recommendation,
+          ts,
+        ) *
+          motionFit.yAxis.prepared.distancePx
+      : activeTrackPoint.y;
+    return { x, y };
+  }, [activeAxisFit, activeTrackPoint, currentFrame, motionFit, selectedChoice, showGhostOverlay]);
+
+  const resolvedTheme = resolveTheme(preference, systemPrefersDark);
 
   return (
     <div className="page">
@@ -613,6 +677,7 @@ export function App() {
                 refBox={refBox}
                 activeTrackPoint={activeTrackPoint}
                 allTrackPoints={trackingResult?.points ?? []}
+                ghostCenter={ghostCenter}
                 showTrail={showTrail}
                 onCommitBox={handleCommitBox}
                 onManualDragCenter={handleManualDragCenter}
@@ -630,6 +695,24 @@ export function App() {
                 onSelectIndex={handleSelectFrameIndex}
                 onTogglePlay={handleTogglePlay}
               />
+
+              {motionFit && activeAxisFit ? (
+                <CurveGraphPanel
+                  motionFit={motionFit}
+                  activeAxis={activeAxisFit}
+                  selectedChoice={selectedChoice}
+                  frames={clip.frames}
+                  currentTimestamp={currentFrame.timestamp}
+                  showGhostOverlay={showGhostOverlay}
+                  onSelectAxis={(axis) => {
+                    setSelectedAxisName(axis);
+                    setSelectedChoiceOverride(null);
+                  }}
+                  onSelectChoice={setSelectedChoiceOverride}
+                  onToggleGhostOverlay={() => setShowGhostOverlay((v) => !v)}
+                  onScrubToFrame={handleSelectFrameIndex}
+                />
+              ) : null}
             </div>
 
             <div className="sidebar-stack">
@@ -664,6 +747,19 @@ export function App() {
                 onJumpToFrame={handleSelectFrameIndex}
                 onToggleTrail={() => setShowTrail((shown) => !shown)}
               />
+
+              {motionFit && activeAxisFit ? (
+                <ExportPanel
+                  motionFit={motionFit}
+                  activeAxis={activeAxisFit}
+                  selectedChoice={selectedChoice}
+                  settings={exportSettings}
+                  groundTruth={groundTruth}
+                  medianFrameGapMs={clip.metadata.timing.medianGapMs}
+                  onSelectChoice={setSelectedChoiceOverride}
+                  onChangeSettings={setExportSettings}
+                />
+              ) : null}
 
               <ClipInspector
                 metadata={clip.metadata}

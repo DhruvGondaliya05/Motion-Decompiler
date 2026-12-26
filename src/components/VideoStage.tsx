@@ -17,6 +17,7 @@ interface VideoStageProps {
   readonly refBox: BoxRect | null;
   readonly activeTrackPoint: TrackedPoint | null;
   readonly allTrackPoints: readonly TrackedPoint[];
+  readonly ghostCenter: { readonly x: number; readonly y: number } | null;
   readonly showTrail: boolean;
   readonly onCommitBox: (rect: BoxRect, frameIndex: number) => void;
   readonly onManualDragCenter: (frameIndex: number, centerX: number, centerY: number) => void;
@@ -43,6 +44,7 @@ export function VideoStage({
   refBox,
   activeTrackPoint,
   allTrackPoints,
+  ghostCenter,
   showTrail,
   onCommitBox,
   onManualDragCenter,
@@ -289,6 +291,19 @@ export function VideoStage({
                     }
                   />
                 ))}
+              </g>
+            ) : null}
+
+            {ghostCenter && refBox ? (
+              <g aria-hidden="true">
+                <rect
+                  x={ghostCenter.x - refBox.width / 2}
+                  y={ghostCenter.y - refBox.height / 2}
+                  width={refBox.width}
+                  height={refBox.height}
+                  className="ghost-box"
+                />
+                <circle cx={ghostCenter.x} cy={ghostCenter.y} r="3.5" className="ghost-center-dot" />
               </g>
             ) : null}
 
