@@ -175,7 +175,7 @@ test('User-test fixes: partial exit warning, invisible empty-frame hint, fade-sc
 
   // 1. Exit-off-screen clip: must warn end isn't visible and mark code as PARTIAL across formats.
   const exitWebm = await generateSyntheticClip(context, 'exit');
-  await page.goto('./');
+  await page.goto('./#/app');
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: 'synthetic-exit.webm',

@@ -133,10 +133,10 @@ test('Milestone 3: position tracking benchmark, flat-box rejection, and manual c
         { steps: 5 },
       );
       await page.mouse.up();
-      await expect(page.locator('text=Manual')).toBeVisible();
+      await expect(page.locator('text.track-box-label', { hasText: 'Manual' })).toBeVisible();
       await expect(page.getByRole('button', { name: /Re-track from frame/i })).toBeVisible();
       await page.getByRole('button', { name: /Re-track from frame/i }).click();
-      await expect(page.locator('text=Manual')).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('text.track-box-label', { hasText: 'Manual' })).toBeVisible({ timeout: 30_000 });
 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.screenshot({ path: 'test-results/m3-tracked-mobile-dark.png', fullPage: true });

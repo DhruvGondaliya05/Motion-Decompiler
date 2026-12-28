@@ -23,7 +23,10 @@ test('Milestone 7: interactive 8-step How it works page with light, dark, and mo
 
   await page.goto('./');
   await page.getByRole('button', { name: 'Light', exact: true }).click();
-  await page.getByRole('button', { name: 'How it works', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Primary navigation' })
+    .getByRole('button', { name: 'How it works', exact: true })
+    .click();
   await expect(page).toHaveURL(/#\/how-it-works$/);
   await expect(page.getByRole('heading', { name: 'How it works', level: 1 })).toBeVisible();
   await expect(page.locator('.guide-row')).toHaveCount(8);
