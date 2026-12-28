@@ -4,7 +4,7 @@ import { ClipInspector } from './components/ClipInspector';
 import { CurveGraphPanel } from './components/CurveGraphPanel';
 import { ExportPanel } from './components/ExportPanel';
 import { HowItWorksScreen } from './components/HowItWorksScreen';
-import { IconGitHub } from './components/Icons';
+import { IconClose, IconGitHub, IconMenu } from './components/Icons';
 import { LandingPage } from './components/LandingPage';
 import { StartScreen } from './components/StartScreen';
 import { TestLabScreen } from './components/TestLabScreen';
@@ -57,6 +57,7 @@ function getBrowserStorage() {
 export function App() {
   const [route, setRoute] = useState<AppRoute>(readRouteFromHash);
   const [isScrolled, setIsScrolled] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [preference, setPreference] = useState<ThemePreference>(() =>
     loadThemePreference(getBrowserStorage()),
   );
@@ -157,6 +158,7 @@ export function App() {
 
   const navigate = useCallback((nextRoute: AppRoute) => {
     setRoute(nextRoute);
+    setIsMobileMenuOpen(false);
     if (nextRoute !== 'viewer') {
       setIsPlaying(false);
       setIsScrubbing(false);
@@ -186,6 +188,26 @@ export function App() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    const onResize = () => {
+      if (window.innerWidth > 960) {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [isMobileMenuOpen]);
 
   const replaceBitmap = useCallback((next: ImageBitmap | null) => {
     const previous = activeBitmapRef.current;
@@ -783,7 +805,125 @@ export function App() {
               })}
             </div>
           </div>
+
+          <div className="mobile-topbar-actions">
+            {route === 'landing' && !clip ? (
+              <button
+                type="button"
+                className="primary-button mobile-cta-btn"
+                onClick={() => navigate('viewer')}
+              >
+                Try it out
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-expanded={isMobileMenuOpen}
+              aria-controls="mobile-nav-drawer"
+              aria-label={isMobileMenuOpen ? 'Close menu' : 'Open menu'}
+              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+            >
+              {isMobileMenuOpen ? <IconClose size={18} /> : <IconMenu size={18} />}
+            </button>
+          </div>
         </div>
+
+        {isMobileMenuOpen ? (
+          <>
+            <div
+              className="mobile-menu-backdrop"
+              aria-hidden="true"
+              onClick={() => setIsMobileMenuOpen(false)}
+            />
+            <div id="mobile-nav-drawer" className="mobile-menu-panel" role="dialog" aria-label="Menu">
+              <nav className="mobile-menu-nav" aria-label="Mobile navigation">
+                <button
+                  type="button"
+                  className="mobile-menu-link"
+                  aria-current={route === 'landing' ? 'page' : undefined}
+                  onClick={() => navigate('landing')}
+                >
+                  Home
+                </button>
+                <button
+                  type="button"
+                  className="mobile-menu-link"
+                  aria-current={route === 'how-it-works' ? 'page' : undefined}
+                  onClick={() => navigate('how-it-works')}
+                >
+                  How it works
+                </button>
+                <button
+                  type="button"
+                  className="mobile-menu-link"
+                  aria-current={route === 'test-lab' ? 'page' : undefined}
+                  onClick={() => navigate('test-lab')}
+                >
+                  Test Lab
+                </button>
+              </nav>
+
+              {clip ? (
+                <div className="mobile-menu-section">
+                  {route === 'viewer' ? (
+                    <button
+                      type="button"
+                      className="ghost-button mobile-menu-action"
+                      onClick={() => {
+                        setIsMobileMenuOpen(false);
+                        void handleCloseClip();
+                      }}
+                    >
+                      Open another clip
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary-button mobile-menu-action"
+                      onClick={() => navigate('viewer')}
+                    >
+                      Return to clip
+                    </button>
+                  )}
+                </div>
+              ) : null}
+
+              <div className="mobile-menu-divider" />
+
+              <div className="mobile-menu-theme-row">
+                <span className="mobile-menu-label">Theme</span>
+                <div className="theme-control mobile-theme-control" role="group" aria-label="Mobile colour theme">
+                  {THEME_OPTIONS.map((option) => {
+                    const active = preference === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className="theme-option mobile-theme-option"
+                        aria-pressed={active}
+                        onClick={() => setPreference(option.value)}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <a
+                className="mobile-menu-github"
+                href="https://github.com/DhruvGondaliya05/Motion-Decompiler"
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setIsMobileMenuOpen(false)}
+              >
+                <IconGitHub size={16} />
+                <span>View on GitHub</span>
+              </a>
+            </div>
+          </>
+        ) : null}
       </header>
 
       {route === 'landing' ? (

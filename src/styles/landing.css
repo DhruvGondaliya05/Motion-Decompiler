@@ -1318,6 +1318,14 @@
 /* ── Responsive Breakpoints ─────────────────────────────────────────────── */
 
 @media (max-width: 960px) {
+  .lp-hero-meta {
+    width: 100%;
+    padding: 0;
+    margin: 4px 0 0;
+    list-style: none;
+    justify-content: center;
+  }
+
   .lp-steps-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1338,10 +1346,20 @@
 
 @media (max-width: 640px) {
   .lp-hero {
-    padding: 52px 16px 36px;
+    padding: 40px 14px 30px;
   }
 
-  .lp-hero-ctas {
+  .lp-hero-frame {
+    margin-top: 28px;
+    border-radius: 12px;
+  }
+
+  .lp-arc-svg {
+    height: 32px;
+  }
+
+  .lp-hero-ctas,
+  .lp-final-ctas {
     width: 100%;
     flex-direction: column;
     align-items: stretch;
@@ -1355,11 +1373,11 @@
 
   .lp-steps,
   .lp-bento {
-    padding: 52px 16px;
+    padding: 44px 14px;
   }
 
   .lp-cobalt-inner {
-    padding: 52px 16px;
+    padding: 44px 14px;
   }
 
   .lp-steps-grid,
@@ -1369,15 +1387,25 @@
 
   .lp-step-card,
   .lp-bento-card {
-    padding: 18px;
+    padding: 16px;
+  }
+
+  .lp-code-line {
+    overflow-x: auto;
+    font-size: 0.74rem;
   }
 
   .lp-final {
-    padding: 56px 16px 0;
+    padding: 48px 14px 0;
+  }
+
+  .lp-wordmark-wrap {
+    padding: 0 10px 10px;
   }
 
   .lp-wordmark {
-    font-size: clamp(2.4rem, 12.5vw, 4.2rem);
+    font-size: clamp(1.32rem, 7.1vw, 3.2rem);
+    letter-spacing: -0.035em;
   }
 }
 
