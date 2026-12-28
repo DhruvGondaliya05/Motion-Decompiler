@@ -267,7 +267,7 @@ export function ExportPanel({
           data-testid="export-hidden-reason"
         >
           <p className={isUnreliable ? 'warn-callout-title' : 'accuracy-title'}>
-            {isUnreliable ? 'Code hidden — tracking unreliable' : 'No exportable motion found'}
+            {isUnreliable ? 'Code hidden: tracking unreliable' : 'No exportable motion found'}
           </p>
           <p className={isUnreliable ? 'warn-callout-body' : 'tracking-subnote'}>{explanation}</p>
         </div>
@@ -393,13 +393,9 @@ export function ExportPanel({
             {trackingResult.emptyFrameIndex !== null ? 'measured' : 'null (not measured)'}
           </p>
         ) : format === 'gsap' ? (
-          <p className="export-subnote">
-            Runs GSAP + CustomEase locally (GSAP Standard No-Charge license).
-          </p>
+          <p className="export-subnote">Uses GSAP + CustomEase</p>
         ) : format === 'motion' ? (
-          <p className="export-subnote">
-            Runs motion/react locally (MIT license).
-          </p>
+          <p className="export-subnote">Uses motion/react</p>
         ) : null}
       </div>
 
@@ -452,7 +448,7 @@ export function ExportPanel({
             >
               <div className="candidate-top">
                 <span className="candidate-name">
-                  Smooth curve (bezier){recommendation === 'bezier' ? ' — best fit' : ''}
+                  Smooth curve (bezier){recommendation === 'bezier' ? ' (best fit)' : ''}
                 </span>
                 <span className="mono-num candidate-err">
                   {bezier.avgErrorPct.toFixed(2)}% err
@@ -472,7 +468,7 @@ export function ExportPanel({
             >
               <div className="candidate-top">
                 <span className="candidate-name">
-                  Spring (physics){recommendation === 'spring' ? ' — best fit' : ''}
+                  Spring (physics){recommendation === 'spring' ? ' (best fit)' : ''}
                 </span>
                 <span className="mono-num candidate-err">
                   {spring.avgErrorPct.toFixed(2)}% err
@@ -493,7 +489,7 @@ export function ExportPanel({
               >
                 <div className="candidate-top">
                   <span className="candidate-name">
-                    Measured path (linear()){recommendation === 'linear' ? ' — best fit' : ''}
+                    Measured path (linear()){recommendation === 'linear' ? ' (best fit)' : ''}
                   </span>
                   <span className="mono-num candidate-err">
                     {linear.avgErrorPct.toFixed(2)}% err
@@ -507,8 +503,7 @@ export function ExportPanel({
           </div>
 
           <p className="honesty-note">
-            Higher stiffness feels snappier; lower damping feels bouncier. Different settings can
-            trace nearly identical curves.
+            Higher stiffness is snappier; lower damping is bouncier.
           </p>
 
           <div className="unit-controls">
@@ -545,36 +540,6 @@ export function ExportPanel({
               </div>
             </div>
           </div>
-        </div>
-      </details>
-
-      <details className="drawer">
-        <summary className="drawer-summary">
-          <span>How this clip was solved</span>
-          <IconChevron size={14} className="drawer-chevron" />
-        </summary>
-        <div className="drawer-body">
-          <ol className="how-solved-list">
-            <li>
-              <strong>1. Read real frame times:</strong> Scanned {metadata.frameCount} frames using
-              their measured timestamps ({metadata.timing.isVariableFrameRate ? 'variable' : 'steady'}{' '}
-              rate).
-            </li>
-            <li>
-              <strong>2. Matched your box:</strong> Tracked pixels against your reference box across
-              every frame (median confidence {Math.round(trackingResult.medianConfidence * 100)}%).
-            </li>
-            <li>
-              <strong>3. Fitted the simplest curve:</strong> Tested smooth bezier, damped spring,
-              and measured path models and highlighted{' '}
-              {recommendation === 'bezier'
-                ? 'smooth bezier'
-                : recommendation === 'spring'
-                  ? 'damped spring'
-                  : 'measured linear() path'}
-              .
-            </li>
-          </ol>
         </div>
       </details>
 

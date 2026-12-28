@@ -361,23 +361,20 @@ export function VideoStage({
       : `Frame ${currentFrame.index + 1} of ${metadata.frameCount} at ${formatTimestampMs(currentFrame.timestamp)}`;
 
   const guide = isDrawingBox
-    ? { step: 'Step 1', text: 'Click and drag a tight box around the moving item.' }
+    ? { step: 'Draw', text: 'Drag a tight box around the moving item.' }
     : allTrackPoints.length > 0
       ? {
-          step: 'Measured',
-          text: 'Click the curve below to inspect any frame, or drag the box if a frame slipped.',
+          step: 'Tracked',
+          text: 'Drag the box to fix this frame, then re-track.',
         }
       : refBox
         ? {
             step: 'Step 2',
-            text: 'Box saved. Click “Track position” on the right to measure every frame.',
+            text: 'Click Track position to measure every frame.',
           }
         : {
             step: 'Step 1',
-            text:
-              currentFrame.index === frameCount - 1
-                ? 'Opened on the last frame. Click “Draw box” around the resting item, or step to another frame.'
-                : 'Go to a sharp resting frame (usually the end), then click “Draw box”.',
+            text: 'Click Draw box and drag around the moving item.',
           };
 
   return (
@@ -548,13 +545,30 @@ export function VideoStage({
       </div>
 
       <div className="stage-footer">
-        <span className="mono-meta">
-          {metadata.displayWidth} × {metadata.displayHeight} px
-          {metadata.rotation !== 0 ? `, rotated ${metadata.rotation}°` : ''}
-          {isDrawingBox ? ' — drag a box on the frame' : ''}
-        </span>
+        <div className="stage-legend" aria-label="Overlay legend">
+          <span className="stage-legend-item">
+            <span className="stage-legend-swatch stage-legend-solid" aria-hidden="true" />
+            Tracked
+          </span>
+          <span className="stage-legend-item">
+            <span className="stage-legend-swatch stage-legend-dashed" aria-hidden="true" />
+            Fitted preview
+          </span>
+          <span className="stage-legend-item">
+            <span className="stage-legend-swatch stage-legend-manual" aria-hidden="true" />
+            Manual fix
+          </span>
+          <span className="stage-legend-item">
+            <span className="stage-legend-swatch stage-legend-low" aria-hidden="true" />
+            Low match
+          </span>
+        </div>
 
         <div className="stage-footer-right">
+          <span className="mono-meta">
+            {metadata.displayWidth} × {metadata.displayHeight} px
+            {metadata.rotation !== 0 ? `, rotated ${metadata.rotation}°` : ''}
+          </span>
           <div className="zoom-control" role="group" aria-label="Zoom level">
             {(['fit', '100', '200'] as const).map((level) => (
               <button

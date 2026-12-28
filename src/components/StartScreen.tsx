@@ -12,6 +12,7 @@ interface StartScreenProps {
   readonly onFileSelected: (file: File) => void;
   readonly onTrySample: () => void;
   readonly onOpenTestLab: () => void;
+  readonly onOpenHowItWorks?: () => void;
   readonly onDismissError: () => void;
 }
 
@@ -24,6 +25,7 @@ export function StartScreen({
   onFileSelected,
   onTrySample,
   onOpenTestLab,
+  onOpenHowItWorks,
   onDismissError,
 }: StartScreenProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -54,6 +56,14 @@ export function StartScreen({
     if (!busy) inputRef.current?.click();
   }
 
+  function openHowItWorks() {
+    if (onOpenHowItWorks) {
+      onOpenHowItWorks();
+    } else {
+      window.location.hash = '#/how-it-works';
+    }
+  }
+
   return (
     <main className="start-main">
       <section className="start-header-band" aria-labelledby="start-title">
@@ -62,12 +72,8 @@ export function StartScreen({
             Turn any UI animation video into code
           </h1>
           <p className="start-subtitle">
-            Drop a 2–5 second screen recording of a moving button, card, or modal. Motion Decompiler
-            tracks every frame on its real timestamp, fits the speed curve or spring, and gives you
-            ready-to-copy CSS, GSAP, Motion, or JSON.
-          </p>
-          <p className="start-privacy">
-            Runs locally in this browser tab. Nothing is uploaded.
+            Drop a short screen recording, box one moving part, and copy ready animation code. Runs
+            in your browser with no upload.
           </p>
         </div>
 
@@ -119,16 +125,16 @@ export function StartScreen({
           ) : (
             <div className="dropzone-inner">
               <div className="dropzone-actions">
-                <button type="button" className="primary-button button-lg" onClick={openPicker}>
-                  <IconUpload size={15} />
-                  <span>Choose video file</span>
-                </button>
-                <button type="button" className="secondary-button button-lg" onClick={onTrySample}>
+                <button type="button" className="primary-button button-lg" onClick={onTrySample}>
                   <IconSparkles size={15} />
                   <span>Try a sample</span>
                 </button>
+                <button type="button" className="secondary-button button-lg" onClick={openPicker}>
+                  <IconUpload size={15} />
+                  <span>Choose video file</span>
+                </button>
               </div>
-              <p className="dropzone-hint">Drop MP4, MOV, or WebM here.</p>
+              <p className="dropzone-hint">MP4, MOV, or WebM</p>
               <button type="button" className="inline-link-button" onClick={onOpenTestLab}>
                 Open 16 built-in test clips
               </button>
@@ -151,38 +157,56 @@ export function StartScreen({
 
       <HeroWorkbench />
 
-      <section className="start-editorial" aria-label="How it works and recording tips">
-        <div className="editorial-col">
-          <h2 className="editorial-heading">How it works</h2>
-          <ol className="editorial-steps">
-            <li>
-              <strong>1. Pick a sharp frame and box one moving item.</strong> Jump to where the
-              element rests clearly and drag a tight box around it.
-            </li>
-            <li>
-              <strong>2. Track every frame on its real timestamp.</strong> Pixel matching measures
-              position, optional scale, and optional opacity without assuming a fixed frame rate.
-            </li>
-            <li>
-              <strong>3. Check the ghost overlay and copy code.</strong> Scrub the curve graph to
-              inspect estimated fit error in pixels and percent, then export CSS, GSAP, Motion, or JSON.
-            </li>
-          </ol>
-        </div>
+      <section className="start-steps-strip" aria-label="Three quick steps">
+        <ol className="start-steps-list">
+          <li className="start-step-item">
+            <span className="start-step-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="5" width="14" height="14" rx="2.5" />
+                <polygon points="17 10 22 7 22 17 17 14 17 10" />
+              </svg>
+            </span>
+            <div className="start-step-copy">
+              <strong className="start-step-title">Drop a clip</strong>
+              <span className="start-step-desc">2 to 5 seconds, hold still at start and end</span>
+            </div>
+          </li>
 
-        <div className="editorial-col">
-          <h2 className="editorial-heading">Recording tips</h2>
-          <ul className="editorial-list">
-            <li>Hold still 0.5 s before and after the animation moves.</li>
-            <li>Capture one animation per clip, about 2 to 5 seconds long.</li>
-            <li>Keep the screen still while recording with no scrolling or zooming.</li>
-            <li>Record at 60 fps when possible for sharper snaps and bounces.</li>
-          </ul>
-          <p className="editorial-note">
-            For live websites you can open directly, browser DevTools reads the live style values
-            directly. Motion Decompiler is built for phone recordings, native apps, and prototype
-            videos where all you have is a clip.
+          <li className="start-step-item">
+            <span className="start-step-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="5" y="5" width="14" height="14" rx="2" strokeDasharray="3 2.5" />
+                <circle cx="12" cy="12" r="2.2" />
+              </svg>
+            </span>
+            <div className="start-step-copy">
+              <strong className="start-step-title">Draw a box</strong>
+              <span className="start-step-desc">Pick one moving element on a clear frame</span>
+            </div>
+          </li>
+
+          <li className="start-step-item">
+            <span className="start-step-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="8 7 3 12 8 17" />
+                <polyline points="16 7 21 12 16 17" />
+                <line x1="14" y1="4" x2="10" y2="20" />
+              </svg>
+            </span>
+            <div className="start-step-copy">
+              <strong className="start-step-title">Copy the code</strong>
+              <span className="start-step-desc">CSS, GSAP, Motion, or JSON</span>
+            </div>
+          </li>
+        </ol>
+
+        <div className="start-steps-footer">
+          <p className="start-steps-note">
+            Do not zoom or scroll while it plays. Record at 60 fps if possible.
           </p>
+          <button type="button" className="inline-link-button" onClick={openHowItWorks}>
+            How it works
+          </button>
         </div>
       </section>
     </main>

@@ -15,7 +15,6 @@ type CodeTab = 'css' | 'gsap' | 'motion';
 interface DemoPreset {
   readonly id: PresetId;
   readonly label: string;
-  readonly summary: string;
   readonly totalSec: number;
   readonly leadInSec: number;
   readonly activeSec: number;
@@ -34,7 +33,6 @@ const DEMO_PRESETS: readonly DemoPreset[] = [
   {
     id: 'spring',
     label: 'Bouncy spring',
-    summary: 'k: 300, c: 14, m: 1',
     totalSec: 1.5,
     leadInSec: 0.22,
     activeSec: 0.92,
@@ -44,7 +42,6 @@ const DEMO_PRESETS: readonly DemoPreset[] = [
   {
     id: 'ease',
     label: 'Smooth ease',
-    summary: 'cubic-bezier(0.25, 0.1, 0.25, 1)',
     totalSec: 1.2,
     leadInSec: 0.2,
     activeSec: 0.6,
@@ -58,7 +55,6 @@ const DEMO_PRESETS: readonly DemoPreset[] = [
   {
     id: 'overshoot',
     label: 'Snappy overshoot',
-    summary: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
     totalSec: 1.25,
     leadInSec: 0.2,
     activeSec: 0.65,
@@ -330,6 +326,16 @@ export function HeroWorkbench() {
         </div>
 
         <div className="bench-controls-right">
+          <span
+            className="bench-live-indicator"
+            data-playing={isPlaying ? 'true' : 'false'}
+            data-scrubbing={isDragging ? 'true' : 'false'}
+            aria-live="off"
+          >
+            <span className="bench-live-dot" aria-hidden="true" />
+            <span>{isDragging ? 'Scrubbing' : isPlaying ? 'Live' : 'Paused'}</span>
+          </span>
+
           <button
             type="button"
             className="bench-play-btn"
@@ -355,7 +361,9 @@ export function HeroWorkbench() {
         <div className="bench-chamber bench-chamber-video">
           <div className="bench-chamber-head">
             <span className="bench-chamber-title">Video frame</span>
-            <span className="bench-chamber-meta">{preset.summary}</span>
+            <span className="bench-chamber-meta">
+              {preset.label}, {Math.round(preset.activeSec * 1000)} ms
+            </span>
           </div>
           <div className="bench-aperture">
             <svg viewBox="0 0 296 154" className="bench-video-svg" aria-hidden="true">
@@ -384,9 +392,6 @@ export function HeroWorkbench() {
               </g>
             </svg>
           </div>
-          <p className="bench-chamber-caption">
-            Solid cobalt marks the tracked box. Dashed amber previews the fitted curve.
-          </p>
         </div>
 
         {/* Chamber 2: Synced motion curve (primary focal scope) */}
@@ -507,10 +512,6 @@ export function HeroWorkbench() {
           <pre className="bench-code-well" data-testid="hero-code-preview">
             <code>{codeSnippet}</code>
           </pre>
-
-          <p className="bench-chamber-caption">
-            Updates live with each preset. Real exports also measure scale, opacity, and frame error.
-          </p>
         </div>
       </div>
     </section>
