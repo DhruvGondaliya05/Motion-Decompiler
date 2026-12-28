@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
@@ -31,6 +32,53 @@ interface HowItWorksScreenProps {
   readonly isGeneratingSample: boolean;
   readonly onTrySample: () => void;
   readonly onOpenWorkspace: () => void;
+}
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = () => setReduced(mq.matches);
+    handleChange();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    return undefined;
+  }, []);
+
+  return reduced;
+}
+
+function useLoopPhase(durationMs: number, reducedMotion: boolean, staticValue = 0.5): number {
+  const [phase, setPhase] = useState(reducedMotion ? staticValue : 0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      setPhase(staticValue);
+      return;
+    }
+    let rafId = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const elapsed = now - start;
+      setPhase(((elapsed % durationMs) + durationMs) % durationMs / durationMs);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [durationMs, reducedMotion, staticValue]);
+
+  return phase;
 }
 
 function heatCellColor(score: number): string {
@@ -65,12 +113,19 @@ function StepHeader({
   );
 }
 
-function Step1Timestamps({ clip }: { readonly clip: LoadedClipData | null }) {
+function Step1Timestamps({
+  clip,
+  reducedMotion,
+}: {
+  readonly clip: LoadedClipData | null;
+  readonly reducedMotion: boolean;
+}) {
   const hasUserClip = clip !== null && clip.frames.length > 1;
   const [mode, setMode] = useState<'clip' | 'uneven' | 'steady'>(
     hasUserClip ? 'clip' : 'uneven',
   );
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const phase = useLoopPhase(3200, reducedMotion, 0.35);
 
   useEffect(() => {
     if (hasUserClip) setMode('clip');
@@ -98,7 +153,28 @@ function Step1Timestamps({ clip }: { readonly clip: LoadedClipData | null }) {
     bars.find((b) => b.index === selectedIdx) ??
     bars.find((b) => b.irregular) ??
     bars[0]!;
+
+  // Drive playhead dot along real cumulative timestamps so uneven gaps visibly pause/jump.
+  const firstMs = bars[0]?.timestampMs ?? 0;
+  const lastMs = Math.max(firstMs + 1, bars[bars.length - 1]?.timestampMs ?? 1);
+  const playheadMs = firstMs + phase * (lastMs - firstMs);
+  let playheadBarIdx = 0;
+  for (let i = 0; i < bars.length; i += 1) {
+    if (bars[i]!.timestampMs <= playheadMs) {
+      playheadBarIdx = i;
+    }
+  }
+  const slotW = 424 / Math.max(1, bars.length);
+  const playheadX = 20 + playheadBarIdx * slotW + slotW / 2;
+  const playheadBar = bars[playheadBarIdx] ?? bars[0]!;
   const stepInfo = HOW_IT_WORKS_STEPS[0]!;
+
+  function handleBarKeyDown(event: ReactKeyboardEvent<SVGRectElement>, barIndex: number) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      setSelectedIdx(barIndex);
+    }
+  }
 
   return (
     <article id={`guide-${stepInfo.id}`} className="guide-row">
@@ -154,26 +230,36 @@ function Step1Timestamps({ clip }: { readonly clip: LoadedClipData | null }) {
         </div>
 
         <svg
-          viewBox="0 0 460 120"
+          viewBox="0 0 460 128"
           className="guide-svg"
-          role="img"
-          aria-label="Bar chart of millisecond time gaps between consecutive video frames."
+          role="group"
+          aria-label="Animated bar chart of millisecond time gaps between consecutive video frames."
         >
           <line x1="20" y1="92" x2="444" y2="92" className="axis-line" />
           <line
             x1="20"
-            y1={92 - (16.7 / maxGap) * 70}
+            y1={92 - (16.7 / maxGap) * 66}
             x2="444"
-            y2={92 - (16.7 / maxGap) * 70}
+            y2={92 - (16.7 / maxGap) * 66}
             className="curve-ref-line"
           />
+          <line
+            x1={playheadX}
+            y1="14"
+            x2={playheadX}
+            y2="92"
+            stroke="var(--measured)"
+            strokeWidth="1.2"
+            strokeDasharray="3 3"
+            opacity="0.55"
+          />
           {bars.map((bar, i) => {
-            const slotW = 424 / Math.max(1, bars.length);
             const x = 20 + i * slotW + 2;
             const w = Math.max(4, slotW - 4);
-            const h = Math.max(4, (bar.gapMs / maxGap) * 70);
+            const h = Math.max(4, (bar.gapMs / maxGap) * 66);
             const y = 92 - h;
             const isActive = bar.index === activeBar.index;
+            const isPlaying = i === playheadBarIdx;
             return (
               <rect
                 key={bar.index}
@@ -182,23 +268,35 @@ function Step1Timestamps({ clip }: { readonly clip: LoadedClipData | null }) {
                 width={w}
                 height={h}
                 rx="2"
+                role="button"
+                tabIndex={0}
+                aria-label={`Frame ${bar.index + 1}, gap ${bar.gapMs.toFixed(1)} milliseconds at ${bar.timestampMs.toFixed(0)} milliseconds`}
                 className={
                   bar.irregular
-                    ? isActive
+                    ? isActive || isPlaying
                       ? 'guide-bar-warn guide-bar-active'
                       : 'guide-bar-warn'
-                    : isActive
+                    : isActive || isPlaying
                       ? 'guide-bar-normal guide-bar-active'
                       : 'guide-bar-normal'
                 }
                 onClick={() => setSelectedIdx(bar.index)}
+                onKeyDown={(e) => handleBarKeyDown(e, bar.index)}
               />
             );
           })}
-          <text x="20" y="110" className="axis-label">
-            Click any bar to inspect gap
+          <circle
+            cx={playheadX}
+            cy="92"
+            r="4.5"
+            fill={playheadBar.irregular ? 'var(--fitted)' : 'var(--measured)'}
+            stroke="var(--pane)"
+            strokeWidth="1.5"
+          />
+          <text x="20" y="114" className="axis-label">
+            Click or press Enter on any bar
           </text>
-          <text x="444" y="110" className="axis-label" textAnchor="end">
+          <text x="444" y="114" className="axis-label" textAnchor="end">
             F{activeBar.index + 1}: {activeBar.gapMs.toFixed(1)} ms at {activeBar.timestampMs.toFixed(0)} ms
           </text>
         </svg>
@@ -207,12 +305,25 @@ function Step1Timestamps({ clip }: { readonly clip: LoadedClipData | null }) {
   );
 }
 
-function Step2Matching() {
+function Step2Matching({ reducedMotion }: { readonly reducedMotion: boolean }) {
   const [framePos, setFramePos] = useState(32);
+  const scanPhase = useLoopPhase(2800, reducedMotion, 0.32);
   const progress01 = framePos / 100;
   const heatmap = useMemo(() => computeGuideZnccHeatmap(progress01), [progress01]);
-  const cellW = 460 / heatmap.cols;
+  const cellW = 240 / heatmap.cols;
   const cellH = 128 / heatmap.rows;
+
+  // Sweep the dashed search box back and forth across the scene to show sliding match detection.
+  const sweepFrac = 0.5 - 0.5 * Math.cos(scanPhase * Math.PI * 2);
+  const sceneW = 200;
+  const sceneH = 128;
+  const cardW = (heatmap.cardWidth / heatmap.sceneWidth) * sceneW;
+  const cardH = (heatmap.cardHeight / heatmap.sceneHeight) * sceneH;
+  const cardCx = (heatmap.cardCenterX / heatmap.sceneWidth) * sceneW;
+  const cardCy = (heatmap.cardCenterY / heatmap.sceneHeight) * sceneH;
+  const scanX = 18 + sweepFrac * (sceneW - cardW - 36);
+  const scanCx = scanX + cardW / 2;
+  const isLocked = Math.abs(scanCx - cardCx) < cardW * 0.28;
   const stepInfo = HOW_IT_WORKS_STEPS[1]!;
 
   return (
@@ -222,7 +333,7 @@ function Step2Matching() {
       <div className="guide-visual">
         <div className="guide-toolbar">
           <label className="guide-slider-label" htmlFor="guide-match-slider">
-            Card position along clip
+            Move card position
           </label>
           <input
             id="guide-match-slider"
@@ -238,44 +349,97 @@ function Step2Matching() {
           </span>
         </div>
 
-        <svg
-          viewBox="0 0 460 128"
-          className="guide-svg guide-svg-heatmap"
-          role="img"
-          aria-label={`ZNCC similarity heat map with peak score ${heatmap.peakScore.toFixed(2)}.`}
-        >
-          {heatmap.scores.map((score, idx) => {
-            const col = idx % heatmap.cols;
-            const row = Math.floor(idx / heatmap.cols);
-            return (
-              <rect
-                key={idx}
-                x={col * cellW}
-                y={row * cellH}
-                width={cellW + 0.5}
-                height={cellH + 0.5}
-                fill={heatCellColor(score)}
-              />
-            );
-          })}
-          <circle
-            cx={(heatmap.peakCol + 0.5) * cellW}
-            cy={(heatmap.peakRow + 0.5) * cellH}
-            r="6"
-            className="guide-peak-ring"
-          />
-        </svg>
+        <div className="guide-split-visual">
+          <svg
+            viewBox={`0 0 ${sceneW} ${sceneH}`}
+            className="guide-svg guide-scene-svg"
+            role="img"
+            aria-label="Animated scene with a dashed search box scanning across the moving card."
+          >
+            <rect x="0" y="0" width={sceneW} height={sceneH} fill="var(--well)" />
+            {[40, 80, 120, 160].map((gx) => (
+              <line key={gx} x1={gx} y1="0" x2={gx} y2={sceneH} stroke="var(--rule)" strokeWidth="0.7" />
+            ))}
+            {[32, 64, 96].map((gy) => (
+              <line key={gy} x1="0" y1={gy} x2={sceneW} y2={gy} stroke="var(--rule)" strokeWidth="0.7" />
+            ))}
+            <rect
+              x={cardCx - cardW / 2}
+              y={cardCy - cardH / 2}
+              width={cardW}
+              height={cardH}
+              rx="4"
+              fill="var(--measured)"
+              stroke="var(--pane)"
+              strokeWidth="1.5"
+            />
+            <rect
+              x={cardCx - cardW * 0.28}
+              y={cardCy - cardH * 0.22}
+              width={cardW * 0.42}
+              height={cardH * 0.16}
+              rx="2"
+              fill="var(--pane)"
+              opacity="0.9"
+            />
+            <rect
+              x={scanX}
+              y={cardCy - cardH / 2 - 4}
+              width={cardW + 8}
+              height={cardH + 8}
+              rx="5"
+              fill="none"
+              stroke={isLocked ? 'var(--ok)' : 'var(--fitted)'}
+              strokeWidth={isLocked ? '2.4' : '1.8'}
+              strokeDasharray={isLocked ? 'none' : '5 3'}
+            />
+            <text x="8" y="118" className="axis-label">
+              {isLocked ? 'Match locked' : 'Scanning…'}
+            </text>
+          </svg>
+
+          <svg
+            viewBox="0 0 240 128"
+            className="guide-svg guide-svg-heatmap"
+            role="img"
+            aria-label={`Color match heatmap with strongest score ${heatmap.peakScore.toFixed(2)}.`}
+          >
+            {heatmap.scores.map((score, idx) => {
+              const col = idx % heatmap.cols;
+              const row = Math.floor(idx / heatmap.cols);
+              return (
+                <rect
+                  key={idx}
+                  x={col * cellW}
+                  y={row * cellH}
+                  width={cellW + 0.5}
+                  height={cellH + 0.5}
+                  fill={heatCellColor(score)}
+                />
+              );
+            })}
+            <circle
+              cx={(heatmap.peakCol + 0.5) * cellW}
+              cy={(heatmap.peakRow + 0.5) * cellH}
+              r={5.5 + (isLocked ? 1.5 : 0)}
+              className="guide-peak-ring"
+            />
+          </svg>
+        </div>
       </div>
     </article>
   );
 }
 
-function Step3SubPixel() {
+function Step3SubPixel({ reducedMotion }: { readonly reducedMotion: boolean }) {
   const [offsetHundredths, setOffsetHundredths] = useState(25);
+  const phase = useLoopPhase(2200, reducedMotion, 1);
   const trueOffset = offsetHundredths / 100;
   const demo = useMemo(() => computeSubPixelDemo(trueOffset), [trueOffset]);
 
-  // Fit parabola y = a*x^2 + b*x + c through (-1, sMinus), (0, sZero), (1, sPlus).
+  const nudgeBlend = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+  const previewShiftPx = demo.estimatedOffset * (0.25 + 0.75 * nudgeBlend);
+
   const curveInfo = useMemo(() => {
     const a = (demo.sMinus + demo.sPlus) / 2 - demo.sZero;
     const b = (demo.sPlus - demo.sMinus) / 2;
@@ -284,7 +448,7 @@ function Step3SubPixel() {
     const minY = Math.min(demo.sMinus, demo.sPlus, demo.sZero) - 0.015;
     const maxY = Math.max(demo.sZero, evalP(demo.estimatedOffset)) + 0.015;
     const span = Math.max(0.02, maxY - minY);
-    const toX = (x: number) => 60 + ((x + 1.15) / 2.3) * 340;
+    const toX = (x: number) => 36 + ((x + 1.15) / 2.3) * 208;
     const toY = (y: number) => 18 + ((maxY - y) / span) * 86;
 
     const pts: string[] = [];
@@ -301,6 +465,8 @@ function Step3SubPixel() {
   }, [demo]);
 
   const stepInfo = HOW_IT_WORKS_STEPS[2]!;
+  const pixelWidth = 44;
+  const gridCenterX = 88;
 
   return (
     <article id={`guide-${stepInfo.id}`} className="guide-row">
@@ -309,7 +475,7 @@ function Step3SubPixel() {
       <div className="guide-visual">
         <div className="guide-toolbar">
           <label className="guide-slider-label" htmlFor="guide-subpixel-slider">
-            Sub-pixel shift
+            Sub-pixel nudge
           </label>
           <input
             id="guide-subpixel-slider"
@@ -326,43 +492,103 @@ function Step3SubPixel() {
           </span>
         </div>
 
-        <svg
-          viewBox="0 0 460 128"
-          className="guide-svg"
-          role="img"
-          aria-label="Three pixel scores with a parabola fitted through them to estimate sub-pixel offset."
-        >
-          <line x1="60" y1="104" x2="400" y2="104" className="axis-line" />
-          <line x1={curveInfo.toX(0)} y1="16" x2={curveInfo.toX(0)} y2="104" className="curve-ref-line" />
-          <path d={curveInfo.pathD} fill="none" strokeWidth="2.2" className="graph-fitted-line" />
+        <div className="guide-split-visual">
+          <svg
+            viewBox="0 0 176 128"
+            className="guide-svg guide-pixel-grid-svg"
+            role="img"
+            aria-label="Zoomed pixel grid showing the card nudging smoothly by a fraction of a pixel."
+          >
+            <rect x="0" y="0" width="176" height="128" fill="var(--well)" />
+            {[-1, 0, 1].map((col) => {
+              const x = gridCenterX + col * pixelWidth - pixelWidth / 2;
+              return (
+                <g key={col}>
+                  <rect
+                    x={x}
+                    y="22"
+                    width={pixelWidth}
+                    height="74"
+                    fill="var(--pane)"
+                    stroke="var(--rule)"
+                    strokeWidth="1"
+                  />
+                  <text x={x + pixelWidth / 2} y="114" className="axis-label" textAnchor="middle">
+                    {col === 0 ? '0 px' : `${col > 0 ? '+' : '−'}1 px`}
+                  </text>
+                </g>
+              );
+            })}
+            <rect
+              x={gridCenterX - 18}
+              y="34"
+              width="36"
+              height="50"
+              rx="4"
+              fill="none"
+              stroke="var(--ink-2)"
+              strokeWidth="1.2"
+              strokeDasharray="3 3"
+              opacity="0.6"
+            />
+            <rect
+              x={gridCenterX - 18 + previewShiftPx * pixelWidth}
+              y="34"
+              width="36"
+              height="50"
+              rx="4"
+              fill="var(--measured)"
+              opacity="0.88"
+            />
+            <line
+              x1={gridCenterX + previewShiftPx * pixelWidth}
+              y1="26"
+              x2={gridCenterX + previewShiftPx * pixelWidth}
+              y2="92"
+              stroke="var(--pane)"
+              strokeWidth="1.5"
+              opacity="0.8"
+            />
+          </svg>
 
-          {[
-            { x: -1, y: demo.sMinus, label: '−1 px' },
-            { x: 0, y: demo.sZero, label: '0 px' },
-            { x: 1, y: demo.sPlus, label: '+1 px' },
-          ].map((pt) => (
-            <g key={pt.label}>
-              <circle cx={curveInfo.toX(pt.x)} cy={curveInfo.toY(pt.y)} r="4.5" className="graph-measured-dot" />
-              <text x={curveInfo.toX(pt.x)} y="119" className="axis-label" textAnchor="middle">
-                {pt.label}
-              </text>
-            </g>
-          ))}
+          <svg
+            viewBox="0 0 280 128"
+            className="guide-svg"
+            role="img"
+            aria-label="Three pixel match scores with a smooth arch estimating the peak between whole pixels."
+          >
+            <line x1="24" y1="104" x2="256" y2="104" className="axis-line" />
+            <line x1={curveInfo.toX(0)} y1="16" x2={curveInfo.toX(0)} y2="104" className="curve-ref-line" />
+            <path d={curveInfo.pathD} fill="none" strokeWidth="2.2" className="graph-fitted-line" />
 
-          <line
-            x1={curveInfo.toX(demo.estimatedOffset)}
-            y1={curveInfo.toY(curveInfo.peakY)}
-            x2={curveInfo.toX(demo.estimatedOffset)}
-            y2="104"
-            className="guide-peak-drop"
-          />
-          <circle
-            cx={curveInfo.toX(demo.estimatedOffset)}
-            cy={curveInfo.toY(curveInfo.peakY)}
-            r="5"
-            className="graph-playhead-dot"
-          />
-        </svg>
+            {[
+              { x: -1, y: demo.sMinus, label: '−1 px' },
+              { x: 0, y: demo.sZero, label: '0 px' },
+              { x: 1, y: demo.sPlus, label: '+1 px' },
+            ].map((pt) => (
+              <g key={pt.label}>
+                <circle cx={curveInfo.toX(pt.x)} cy={curveInfo.toY(pt.y)} r="4.2" className="graph-measured-dot" />
+                <text x={curveInfo.toX(pt.x)} y="119" className="axis-label" textAnchor="middle">
+                  {pt.label}
+                </text>
+              </g>
+            ))}
+
+            <line
+              x1={curveInfo.toX(demo.estimatedOffset)}
+              y1={curveInfo.toY(curveInfo.peakY)}
+              x2={curveInfo.toX(demo.estimatedOffset)}
+              y2="104"
+              className="guide-peak-drop"
+            />
+            <circle
+              cx={curveInfo.toX(demo.estimatedOffset)}
+              cy={curveInfo.toY(curveInfo.peakY)}
+              r="5"
+              className="graph-playhead-dot"
+            />
+          </svg>
+        </div>
       </div>
     </article>
   );
@@ -370,15 +596,24 @@ function Step3SubPixel() {
 
 function Step4Scale({
   activeAxisFit,
+  reducedMotion,
 }: {
   readonly activeAxisFit: AxisFitResult | null;
+  readonly reducedMotion: boolean;
 }) {
   const initialScalePct =
     activeAxisFit && activeAxisFit.axis === 'scale'
       ? Math.round(Math.max(50, Math.min(150, activeAxisFit.prepared.startValue * 100)))
       : 80;
   const [scalePct, setScalePct] = useState(initialScalePct);
-  const sweep = useMemo(() => computeScaleSweepDemo(scalePct / 100), [scalePct]);
+  const phase = useLoopPhase(2200, reducedMotion, 1);
+  const targetScale = scalePct / 100;
+  const sweep = useMemo(() => computeScaleSweepDemo(targetScale), [targetScale]);
+
+  const pulse = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+  const displayScale = 1 + (targetScale - 1) * (0.25 + 0.75 * pulse);
+  const baseW = 54;
+  const baseH = 38;
   const stepInfo = HOW_IT_WORKS_STEPS[3]!;
 
   return (
@@ -400,52 +635,86 @@ function Step4Scale({
             onChange={(event) => setScalePct(Number(event.target.value))}
           />
           <span className="mono-meta" data-testid="guide-step4-readout">
-            Target {(scalePct / 100).toFixed(2)}×, winner {sweep.winnerScale.toFixed(2)}×
+            Target {targetScale.toFixed(2)}×, winner {sweep.winnerScale.toFixed(2)}×
           </span>
         </div>
 
-        <svg
-          viewBox="0 0 460 128"
-          className="guide-svg"
-          role="img"
-          aria-label="Bar chart showing match scores for each candidate scale."
-        >
-          <line x1="28" y1="98" x2="438" y2="98" className="axis-line" />
-          {sweep.bars.map((bar, i) => {
-            const slotW = 410 / sweep.bars.length;
-            const w = Math.max(18, slotW - 14);
-            const x = 28 + i * slotW + 7;
-            const h = Math.max(4, bar.score * 74);
-            const y = 98 - h;
-            return (
-              <g key={bar.scale}>
-                <rect
-                  x={x}
-                  y={y}
-                  width={w}
-                  height={h}
-                  rx="3"
-                  className={bar.isWinner ? 'guide-bar-winner' : 'guide-bar-normal'}
-                />
-                <text x={x + w / 2} y={y - 5} className="axis-label" textAnchor="middle">
-                  {(bar.score * 100).toFixed(0)}%
-                </text>
-                <text x={x + w / 2} y="114" className="axis-label" textAnchor="middle">
-                  {bar.scale.toFixed(2)}×
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+        <div className="guide-split-visual">
+          <svg
+            viewBox="0 0 156 128"
+            className="guide-svg guide-scale-preview-svg"
+            role="img"
+            aria-label="Live card scaling preview compared against the 1.00x dashed outline."
+          >
+            <rect x="0" y="0" width="156" height="128" fill="var(--well)" />
+            <rect
+              x={78 - (baseW * displayScale) / 2}
+              y={58 - (baseH * displayScale) / 2}
+              width={baseW * displayScale}
+              height={baseH * displayScale}
+              rx="6"
+              fill="var(--measured)"
+              opacity="0.9"
+            />
+            <rect
+              x={78 - baseW / 2}
+              y={58 - baseH / 2}
+              width={baseW}
+              height={baseH}
+              rx="6"
+              fill="none"
+              stroke="var(--ink-2)"
+              strokeWidth="1.4"
+              strokeDasharray="4 3"
+            />
+            <text x="78" y="114" className="axis-label" textAnchor="middle">
+              {displayScale.toFixed(2)}× vs 1.00×
+            </text>
+          </svg>
+
+          <svg
+            viewBox="0 0 304 128"
+            className="guide-svg"
+            role="img"
+            aria-label="Bar chart showing match scores for each candidate size."
+          >
+            <line x1="16" y1="98" x2="290" y2="98" className="axis-line" />
+            {sweep.bars.map((bar, i) => {
+              const slotW = 274 / sweep.bars.length;
+              const w = Math.max(16, slotW - 8);
+              const x = 16 + i * slotW + 4;
+              const h = Math.max(4, bar.score * 74);
+              const y = 98 - h;
+              return (
+                <g key={bar.scale}>
+                  <rect
+                    x={x}
+                    y={y}
+                    width={w}
+                    height={h}
+                    rx="3"
+                    className={bar.isWinner ? 'guide-bar-winner' : 'guide-bar-normal'}
+                  />
+                  <text x={x + w / 2} y={y - 5} className="axis-label" textAnchor="middle">
+                    {(bar.score * 100).toFixed(0)}%
+                  </text>
+                  <text x={x + w / 2} y="114" className="axis-label" fontSize="9" textAnchor="middle">
+                    {bar.scale.toFixed(1)}×
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       </div>
     </article>
   );
 }
 
-function Step5Opacity() {
+function Step5Opacity({ reducedMotion }: { readonly reducedMotion: boolean }) {
   const [alphaPct, setAlphaPct] = useState(55);
   const demo = useMemo(() => computeOpacityBlendDemo(alphaPct / 100), [alphaPct]);
-  const [r, g, b] = demo.observedRgb;
+  void reducedMotion;
   const stepInfo = HOW_IT_WORKS_STEPS[4]!;
 
   return (
@@ -472,32 +741,54 @@ function Step5Opacity() {
         </div>
 
         <svg
-          viewBox="0 0 460 120"
+          viewBox="0 0 460 124"
           className="guide-svg"
           role="img"
-          aria-label="Visual comparison of item colour, empty background, and blended result."
+          aria-label="Visual comparison of solid card, patterned empty background, and fading blended card."
         >
-          <rect x="28" y="20" width="96" height="62" rx="6" fill="rgb(27, 90, 138)" className="guide-swatch-frame" />
-          <text x="76" y="100" className="axis-label" textAnchor="middle">
-            Item (α = 1)
+          <defs>
+            <pattern id="guide-checker" width="12" height="12" patternUnits="userSpaceOnUse">
+              <rect width="12" height="12" fill="var(--well)" />
+              <rect width="6" height="6" fill="var(--stage)" />
+              <rect x="6" y="6" width="6" height="6" fill="var(--stage)" />
+            </pattern>
+            <clipPath id="guide-swatch-clip">
+              <rect x="320" y="20" width="112" height="64" rx="8" />
+            </clipPath>
+          </defs>
+
+          <rect x="28" y="20" width="96" height="64" rx="8" fill="var(--measured)" className="guide-swatch-frame" />
+          <text x="76" y="104" className="axis-label" textAnchor="middle">
+            Card (100%)
           </text>
 
-          <text x="150" y="56" className="guide-math-op" textAnchor="middle">
+          <text x="150" y="57" className="guide-math-op" textAnchor="middle">
             +
           </text>
 
-          <rect x="176" y="20" width="96" height="62" rx="6" fill="rgb(226, 230, 236)" className="guide-swatch-frame" />
-          <text x="224" y="100" className="axis-label" textAnchor="middle">
+          <rect x="176" y="20" width="96" height="64" rx="8" fill="url(#guide-checker)" className="guide-swatch-frame" />
+          <text x="224" y="104" className="axis-label" textAnchor="middle">
             Empty frame
           </text>
 
-          <text x="298" y="56" className="guide-math-op" textAnchor="middle">
+          <text x="296" y="57" className="guide-math-op" textAnchor="middle">
             =
           </text>
 
-          <rect x="324" y="20" width="108" height="62" rx="6" fill={`rgb(${r}, ${g}, ${b})`} className="guide-swatch-frame" />
-          <text x="378" y="100" className="axis-label" textAnchor="middle">
-            Observed ({alphaPct}%)
+          <rect x="320" y="20" width="112" height="64" rx="8" fill="url(#guide-checker)" />
+          <rect
+            x="320"
+            y="20"
+            width="112"
+            height="64"
+            rx="8"
+            fill="var(--measured)"
+            opacity={alphaPct / 100}
+            clipPath="url(#guide-swatch-clip)"
+          />
+          <rect x="320" y="20" width="112" height="64" rx="8" fill="none" className="guide-swatch-frame" />
+          <text x="376" y="104" className="axis-label" textAnchor="middle">
+            Blended ({alphaPct}%)
           </text>
         </svg>
       </div>
@@ -507,10 +798,13 @@ function Step5Opacity() {
 
 function Step6Progress({
   motionFit,
+  reducedMotion,
 }: {
   readonly motionFit: MotionFitResult | null;
+  readonly reducedMotion: boolean;
 }) {
   const [view, setView] = useState<'progress' | 'raw'>('progress');
+  const phase = useLoopPhase(2200, reducedMotion, 0.55);
   const fallback = useMemo(() => buildSampleProgressSeries(), []);
   const userAxis = motionFit?.primary ?? null;
   const usingUser = userAxis !== null && userAxis.prepared.points.length >= 4;
@@ -538,7 +832,12 @@ function Step6Progress({
   const span = Math.max(0.05, high - low);
 
   const toX = (t: number) => 52 + ((t - minT) / (maxT - minT)) * 392;
-  const toY = (v: number) => 18 + ((high - v) / span) * 86;
+  const toY = (v: number) => 16 + ((high - v) / span) * 76;
+
+  const activeIdx = Math.min(series.length - 1, Math.floor(phase * series.length));
+  const activePt = series[activeIdx] ?? series[0]!;
+  const activeVal = view === 'progress' ? activePt.progress : activePt.rawValue;
+  const trackFrac = Math.max(-0.06, Math.min(1.18, activePt.progress));
 
   const unitSuffix = usingUser && userAxis
     ? userAxis.axis === 'scale'
@@ -586,13 +885,13 @@ function Step6Progress({
         </div>
 
         <svg
-          viewBox="0 0 460 128"
+          viewBox="0 0 460 132"
           className="guide-svg"
           role="img"
-          aria-label="Measured positions converted into normalized progress from 0 to 1."
+          aria-label="Animated chart converting measured positions into normalized progress from 0 to 1."
         >
-          <line x1="52" y1="104" x2="444" y2="104" className="axis-line" />
-          <line x1="52" y1="18" x2="52" y2="104" className="axis-line" />
+          <line x1="52" y1="92" x2="444" y2="92" className="axis-line" />
+          <line x1="52" y1="16" x2="52" y2="92" className="axis-line" />
           {view === 'progress' ? (
             <>
               <line x1="52" y1={toY(1)} x2="444" y2={toY(1)} className="curve-ref-line" />
@@ -624,14 +923,31 @@ function Step6Progress({
                 cy={toY(val)}
                 r="3.1"
                 className="graph-measured-dot"
+                opacity={pt.index <= activeIdx ? 1 : 0.35}
               />
             );
           })}
-          <text x="52" y="119" className="axis-label">
-            {(minT * 1000).toFixed(0)} ms
-          </text>
-          <text x="444" y="119" className="axis-label" textAnchor="end">
-            {(maxT * 1000).toFixed(0)} ms
+          <circle
+            cx={toX(activePt.timestampSec)}
+            cy={toY(activeVal)}
+            r="5.2"
+            className="graph-playhead-dot"
+          />
+
+          {/* Companion live horizontal motion bar */}
+          <rect x="52" y="109" width="330" height="8" rx="4" fill="var(--well)" stroke="var(--rule)" strokeWidth="0.8" />
+          <circle
+            cx={60 + Math.max(0, Math.min(1, trackFrac / 1.15)) * 314}
+            cy="113"
+            r="5.5"
+            fill="var(--measured)"
+            stroke="var(--pane)"
+            strokeWidth="1.4"
+          />
+          <text x="444" y="117" className="axis-label" textAnchor="end">
+            {view === 'progress'
+              ? activePt.progress.toFixed(2)
+              : `${activePt.rawValue.toFixed(usingUser && userAxis?.axis === 'scale' ? 2 : 0)}${unitSuffix}`}
           </text>
         </svg>
       </div>
@@ -641,8 +957,10 @@ function Step6Progress({
 
 function Step7Curves({
   activeAxisFit,
+  reducedMotion,
 }: {
   readonly activeAxisFit: AxisFitResult | null;
+  readonly reducedMotion: boolean;
 }) {
   const [model, setModel] = useState<'spring' | 'bezier'>('spring');
   const [stiffness, setStiffness] = useState(() =>
@@ -653,29 +971,8 @@ function Step7Curves({
   );
   const [bez, setBez] = useState<[number, number, number, number]>([0.34, 1.56, 0.64, 1]);
   const [dragHandle, setDragHandle] = useState<1 | 2 | null>(null);
-  const [dotFrac, setDotFrac] = useState(0);
+  const dotFrac = useLoopPhase(1500, reducedMotion, 0.5);
   const svgRef = useRef<SVGSVGElement | null>(null);
-
-  useEffect(() => {
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
-      setDotFrac(0.5);
-      return;
-    }
-    let rafId = 0;
-    let start = performance.now();
-    const tick = (now: number) => {
-      const elapsed = (now - start) / 1000;
-      const cycle = (elapsed % 1.4) / 1.4;
-      setDotFrac(cycle);
-      rafId = window.requestAnimationFrame(tick);
-    };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [model, stiffness, damping, bez]);
 
   const springData = useMemo(
     () => sampleInteractiveSpring(stiffness, damping, 70),
@@ -731,6 +1028,10 @@ function Step7Curves({
   }
 
   const stepInfo = HOW_IT_WORKS_STEPS[6]!;
+  // Map currentP (0 -> 1, allowing overshoot) onto the live preview track.
+  const trackStartPct = 10;
+  const trackSpanPct = 70;
+  const moverLeftPct = trackStartPct + currentP * trackSpanPct;
 
   return (
     <article id={`guide-${stepInfo.id}`} className="guide-row">
@@ -796,6 +1097,19 @@ function Step7Curves({
                 r="7"
                 className="guide-handle-dot"
                 data-testid="guide-bezier-handle-1"
+                role="slider"
+                tabIndex={0}
+                aria-label="First bezier curve handle"
+                aria-valuetext={`${bez[0].toFixed(2)}, ${bez[1].toFixed(2)}`}
+                onKeyDown={(e) => {
+                  const step = e.shiftKey ? 0.08 : 0.03;
+                  if (e.key === 'ArrowLeft') setBez([Math.max(0, bez[0] - step), bez[1], bez[2], bez[3]]);
+                  else if (e.key === 'ArrowRight') setBez([Math.min(1, bez[0] + step), bez[1], bez[2], bez[3]]);
+                  else if (e.key === 'ArrowUp') setBez([bez[0], Math.min(1.8, bez[1] + step), bez[2], bez[3]]);
+                  else if (e.key === 'ArrowDown') setBez([bez[0], Math.max(-0.5, bez[1] - step), bez[2], bez[3]]);
+                  else return;
+                  e.preventDefault();
+                }}
                 onPointerDown={(e) => {
                   e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);
                   setDragHandle(1);
@@ -807,6 +1121,19 @@ function Step7Curves({
                 r="7"
                 className="guide-handle-dot"
                 data-testid="guide-bezier-handle-2"
+                role="slider"
+                tabIndex={0}
+                aria-label="Second bezier curve handle"
+                aria-valuetext={`${bez[2].toFixed(2)}, ${bez[3].toFixed(2)}`}
+                onKeyDown={(e) => {
+                  const step = e.shiftKey ? 0.08 : 0.03;
+                  if (e.key === 'ArrowLeft') setBez([bez[0], bez[1], Math.max(0, bez[2] - step), bez[3]]);
+                  else if (e.key === 'ArrowRight') setBez([bez[0], bez[1], Math.min(1, bez[2] + step), bez[3]]);
+                  else if (e.key === 'ArrowUp') setBez([bez[0], bez[1], bez[2], Math.min(1.8, bez[3] + step)]);
+                  else if (e.key === 'ArrowDown') setBez([bez[0], bez[1], bez[2], Math.max(-0.5, bez[3] - step)]);
+                  else return;
+                  e.preventDefault();
+                }}
                 onPointerDown={(e) => {
                   e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);
                   setDragHandle(2);
@@ -820,6 +1147,59 @@ function Step7Curves({
             {model === 'bezier' ? 'Drag either blue handle to bend the curve' : 'Adjust stiffness or damping below'}
           </text>
         </svg>
+
+        {/* Live animated card track driven directly by the active curve or spring */}
+        <div
+          className="guide-motion-track"
+          aria-label="Live motion preview driven by the selected curve"
+          style={{
+            position: 'relative',
+            height: '38px',
+            borderRadius: '8px',
+            backgroundColor: 'var(--well)',
+            border: '1px solid var(--rule)',
+            overflow: 'hidden',
+          }}
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              left: `${trackStartPct}%`,
+              top: '50%',
+              width: '1px',
+              height: '20px',
+              transform: 'translateY(-50%)',
+              backgroundColor: 'var(--rule)',
+            }}
+          />
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              left: `${trackStartPct + trackSpanPct}%`,
+              top: '50%',
+              width: '1px',
+              height: '20px',
+              transform: 'translateY(-50%)',
+              borderLeft: '1px dashed var(--ink-2)',
+            }}
+          />
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: '50%',
+              left: `${Math.max(2, Math.min(92, moverLeftPct))}%`,
+              width: '22px',
+              height: '22px',
+              borderRadius: '6px',
+              transform: 'translate(-50%, -50%)',
+              backgroundColor: 'var(--measured)',
+              border: '2px solid var(--pane)',
+            }}
+          />
+        </div>
 
         {model === 'spring' ? (
           <div className="guide-dual-sliders">
@@ -856,10 +1236,13 @@ function Step7Curves({
 
 function Step8Error({
   activeAxisFit,
+  reducedMotion,
 }: {
   readonly activeAxisFit: AxisFitResult | null;
+  readonly reducedMotion: boolean;
 }) {
   const [view, setView] = useState<'curve' | 'error'>('error');
+  const phase = useLoopPhase(2400, reducedMotion, 0.5);
   const fallback = useMemo(() => buildSampleResidualDemo(), []);
   const usingUser = activeAxisFit !== null && activeAxisFit.bezier.residuals.length >= 4;
 
@@ -896,7 +1279,15 @@ function Step8Error({
   const fitLineD = data.points
     .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${toX(pt.timestampSec).toFixed(1)} ${toCurveY(pt.fittedProgress).toFixed(1)}`)
     .join(' ');
+
+  const activeIdx = Math.min(data.points.length - 1, Math.floor(phase * data.points.length));
+  const activePt = data.points[activeIdx] ?? data.points[0]!;
+  const playX = toX(activePt.timestampSec);
   const stepInfo = HOW_IT_WORKS_STEPS[7]!;
+
+  // Race track positions (exaggerate the gap slightly so users can spot drift between solid card and dashed ghost).
+  const measuredRacePct = 10 + Math.max(0, Math.min(1, activePt.measuredProgress)) * 78;
+  const fittedRacePct = 10 + Math.max(0, Math.min(1, activePt.fittedProgress)) * 78;
 
   return (
     <article id={`guide-${stepInfo.id}`} className="guide-row guide-row-last">
@@ -932,6 +1323,48 @@ function Step8Error({
           </span>
         </div>
 
+        {/* Live ghost-outline race track comparing measured card vs fitted outline */}
+        <div
+          className="guide-race-track"
+          aria-label="Measured card racing alongside the dashed fitted ghost outline"
+          style={{
+            position: 'relative',
+            height: '40px',
+            borderRadius: '8px',
+            backgroundColor: 'var(--well)',
+            border: '1px solid var(--rule)',
+            overflow: 'hidden',
+          }}
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: '50%',
+              left: `${measuredRacePct}%`,
+              width: '22px',
+              height: '22px',
+              borderRadius: '6px',
+              transform: 'translate(-50%, -50%)',
+              backgroundColor: 'var(--measured)',
+              opacity: 0.9,
+            }}
+          />
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: '50%',
+              left: `${fittedRacePct}%`,
+              width: '24px',
+              height: '24px',
+              borderRadius: '6px',
+              transform: 'translate(-50%, -50%)',
+              border: '2px dashed var(--fitted)',
+            }}
+          />
+        </div>
+
         <svg
           viewBox="0 0 460 128"
           className="guide-svg"
@@ -944,6 +1377,16 @@ function Step8Error({
         >
           <line x1="48" y1="18" x2="48" y2="104" className="axis-line" />
           <line x1="48" y1="104" x2="444" y2="104" className="axis-line" />
+          <line
+            x1={playX}
+            y1="18"
+            x2={playX}
+            y2="104"
+            stroke="var(--measured)"
+            strokeWidth="1.2"
+            strokeDasharray="3 3"
+            opacity="0.5"
+          />
 
           {view === 'error' ? (
             <g>
@@ -975,7 +1418,7 @@ function Step8Error({
                     <circle
                       cx={x}
                       cy={y}
-                      r="2.6"
+                      r={pt.frameIndex === activePt.frameIndex ? '4.2' : '2.6'}
                       className={isHigh ? 'error-dot error-dot-high' : 'error-dot'}
                     />
                   </g>
@@ -1004,7 +1447,7 @@ function Step8Error({
                   key={pt.frameIndex}
                   cx={toX(pt.timestampSec)}
                   cy={toCurveY(pt.measuredProgress)}
-                  r="3"
+                  r={pt.frameIndex === activePt.frameIndex ? '4.8' : '3'}
                   className="graph-measured-dot"
                 />
               ))}
@@ -1030,6 +1473,9 @@ export function HowItWorksScreen({
   onTrySample,
   onOpenWorkspace,
 }: HowItWorksScreenProps) {
+  const reducedMotion = usePrefersReducedMotion();
+  const [activeChapterId, setActiveChapterId] = useState<string>(HOW_IT_WORKS_STEPS[0]!.id);
+
   return (
     <main className="guide-main">
       <section className="lab-header" aria-labelledby="guide-title">
@@ -1038,8 +1484,7 @@ export function HowItWorksScreen({
             How it works
           </h1>
           <p className="lab-subtitle">
-            Eight interactive steps showing how Motion Decompiler turns video pixels into estimated
-            curves and code, running locally with deterministic math.
+            Eight animated demos showing how a video turns into motion code.
           </p>
         </div>
 
@@ -1062,23 +1507,32 @@ export function HowItWorksScreen({
         </div>
       </section>
 
-      <div className="guide-index" aria-label="Jump to step">
-        {HOW_IT_WORKS_STEPS.map((step) => (
-          <a key={step.id} href={`#guide-${step.id}`} className="guide-jump-link">
-            <span className="mono-num">{step.number}.</span> {step.title}
-          </a>
-        ))}
-      </div>
+      <nav className="guide-index" aria-label="Jump to step">
+        {HOW_IT_WORKS_STEPS.map((step) => {
+          const isCurrent = activeChapterId === step.id;
+          return (
+            <a
+              key={step.id}
+              href={`#guide-${step.id}`}
+              className={isCurrent ? 'guide-jump-link guide-jump-link-active' : 'guide-jump-link'}
+              aria-current={isCurrent ? 'location' : undefined}
+              onClick={() => setActiveChapterId(step.id)}
+            >
+              <span className="mono-num">{step.number}.</span> {step.title}
+            </a>
+          );
+        })}
+      </nav>
 
       <div className="guide-list">
-        <Step1Timestamps clip={clip} />
-        <Step2Matching />
-        <Step3SubPixel />
-        <Step4Scale activeAxisFit={activeAxisFit} />
-        <Step5Opacity />
-        <Step6Progress motionFit={motionFit} />
-        <Step7Curves activeAxisFit={activeAxisFit} />
-        <Step8Error activeAxisFit={activeAxisFit} />
+        <Step1Timestamps clip={clip} reducedMotion={reducedMotion} />
+        <Step2Matching reducedMotion={reducedMotion} />
+        <Step3SubPixel reducedMotion={reducedMotion} />
+        <Step4Scale activeAxisFit={activeAxisFit} reducedMotion={reducedMotion} />
+        <Step5Opacity reducedMotion={reducedMotion} />
+        <Step6Progress motionFit={motionFit} reducedMotion={reducedMotion} />
+        <Step7Curves activeAxisFit={activeAxisFit} reducedMotion={reducedMotion} />
+        <Step8Error activeAxisFit={activeAxisFit} reducedMotion={reducedMotion} />
       </div>
     </main>
   );

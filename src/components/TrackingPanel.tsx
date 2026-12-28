@@ -103,9 +103,6 @@ export function TrackingPanel({
         <IconChevron size={14} className="drawer-chevron" />
       </summary>
       <div className="drawer-body">
-        <p className="tracking-subnote">
-          Only needed if the item fades in/out or changes size.
-        </p>
         <button
           type="button"
           className="ghost-button button-compact"
@@ -121,8 +118,8 @@ export function TrackingPanel({
         </button>
         <p className="tracking-subnote">
           {emptyFrameIndex !== null
-            ? `Empty background saved on frame ${emptyFrameIndex + 1} (enables fade measurement).`
-            : 'Jump to a frame where the item is absent to measure opacity. Otherwise it shows “not measured”.'}
+            ? `Empty frame saved: F${emptyFrameIndex + 1} (fade enabled).`
+            : 'Needed only for fades; otherwise opacity is “not measured”.'}
         </p>
 
         <label className="checkbox-row">
@@ -135,7 +132,7 @@ export function TrackingPanel({
           <span>Track scale (0.2×–3×)</span>
         </label>
         <p className="tracking-subnote">
-          Measures uniform growing or shrinking around the item’s centre.
+          Tracks uniform growing or shrinking.
         </p>
       </div>
     </details>
@@ -237,8 +234,7 @@ export function TrackingPanel({
               Item looks invisible on {invisibleFrames.length} frame(s)
             </p>
             <p className="warn-callout-body">
-              Mark an empty background frame (such as frame {firstInvisible + 1}) so Motion
-              Decompiler can measure opacity and ignore blank frames.
+              Mark an empty frame (such as F{firstInvisible + 1}) to measure fades cleanly.
             </p>
             <div className="compact-action-row">
               <button
@@ -292,7 +288,7 @@ export function TrackingPanel({
 
         <div className="quick-telemetry">
           <div className="quick-metric">
-            <span className="quick-metric-label">Size (scale)</span>
+            <span className="quick-metric-label">Size</span>
             <span className="quick-metric-value mono-num" data-testid="current-scale-value">
               {trackingResult.trackScale && activeTrackPoint
                 ? `${activeTrackPoint.scale.toFixed(2)}×`
@@ -398,7 +394,7 @@ export function TrackingPanel({
           <div className="drawer-body">
             <dl className="tracking-meta">
               <div className="tracking-meta-row">
-                <dt>Confidence (min / med)</dt>
+                <dt>Match score</dt>
                 <dd className="mono-num">
                   {Math.round(trackingResult.minConfidence * 100)}% /{' '}
                   {Math.round(trackingResult.medianConfidence * 100)}%
@@ -411,7 +407,7 @@ export function TrackingPanel({
                 </dd>
               </div>
               <div className="tracking-meta-row">
-                <dt>Low-opacity held</dt>
+                <dt>Held frames</dt>
                 <dd className="mono-num">{trackingResult.lowOpacityFrameIndices.length} frames</dd>
               </div>
               <div className="tracking-meta-row">
@@ -420,7 +416,7 @@ export function TrackingPanel({
               </div>
               {trackingResult.maskKeptFraction !== null ? (
                 <div className="tracking-meta-row">
-                  <dt>Mask kept pixels</dt>
+                  <dt>Kept pixels</dt>
                   <dd className="mono-num">{Math.round(trackingResult.maskKeptFraction * 100)}%</dd>
                 </div>
               ) : null}
@@ -460,7 +456,7 @@ export function TrackingPanel({
         </div>
 
         <p className="tracking-hint">
-          Go to a sharp resting frame, then drag a box around the moving button, card, or modal.
+          Pick a sharp resting frame and box the moving item.
         </p>
 
         <div className="compact-action-row">

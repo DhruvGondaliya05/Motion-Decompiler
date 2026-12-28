@@ -4,6 +4,8 @@ import { ClipInspector } from './components/ClipInspector';
 import { CurveGraphPanel } from './components/CurveGraphPanel';
 import { ExportPanel } from './components/ExportPanel';
 import { HowItWorksScreen } from './components/HowItWorksScreen';
+import { IconGitHub } from './components/Icons';
+import { LandingPage } from './components/LandingPage';
 import { StartScreen } from './components/StartScreen';
 import { TestLabScreen } from './components/TestLabScreen';
 import { Timeline } from './components/Timeline';
@@ -27,15 +29,17 @@ import type { LoadedClipData } from './video/types';
 import { validateVideoFile } from './video/validation';
 import { VideoDecoderClient, type LoadProgress } from './video/workerClient';
 
-type RouteId = 'viewer' | 'how-it-works' | 'test-lab';
+type AppRoute = 'landing' | 'viewer' | 'how-it-works' | 'test-lab';
 
-function readRouteFromHash(): RouteId {
+function readRouteFromHash(): AppRoute {
   if (typeof window === 'undefined') {
-    return 'viewer';
+    return 'landing';
   }
-  if (window.location.hash === '#/test-lab') return 'test-lab';
-  if (window.location.hash === '#/how-it-works') return 'how-it-works';
-  return 'viewer';
+  const hash = window.location.hash;
+  if (hash === '#/test-lab') return 'test-lab';
+  if (hash === '#/how-it-works') return 'how-it-works';
+  if (hash === '#/app') return 'viewer';
+  return 'landing';
 }
 
 function readSystemPrefersDark(): boolean {
@@ -51,7 +55,8 @@ function getBrowserStorage() {
 }
 
 export function App() {
-  const [route, setRoute] = useState<RouteId>(readRouteFromHash);
+  const [route, setRoute] = useState<AppRoute>(readRouteFromHash);
+  const [isScrolled, setIsScrolled] = useState(false);
   const [preference, setPreference] = useState<ThemePreference>(() =>
     loadThemePreference(getBrowserStorage()),
   );
@@ -150,7 +155,7 @@ export function App() {
   const selectedChoice: FitChoice =
     selectedChoiceOverride ?? activeAxisFit?.recommendation ?? 'bezier';
 
-  const navigate = useCallback((nextRoute: RouteId) => {
+  const navigate = useCallback((nextRoute: AppRoute) => {
     setRoute(nextRoute);
     if (nextRoute !== 'viewer') {
       setIsPlaying(false);
@@ -161,7 +166,9 @@ export function App() {
         ? '#/test-lab'
         : nextRoute === 'how-it-works'
           ? '#/how-it-works'
-          : '#/';
+          : nextRoute === 'viewer'
+            ? '#/app'
+            : '#/';
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
@@ -171,6 +178,13 @@ export function App() {
     const onHashChange = () => setRoute(readRouteFromHash());
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    const onScroll = () => setIsScrolled(window.scrollY > 36);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   const replaceBitmap = useCallback((next: ImageBitmap | null) => {
@@ -264,6 +278,7 @@ export function App() {
         replaceVideoUrl(URL.createObjectURL(file));
         setClip(loaded);
         setGroundTruth(attachedTruth);
+        navigate('viewer');
         // Open clips on the last frame where UI animations normally finish at rest.
         setCurrentIndex(Math.max(0, loaded.frames.length - 1));
       } catch (error) {
@@ -276,7 +291,7 @@ export function App() {
         setLoadProgress(null);
       }
     },
-    [replaceBitmap, replaceVideoUrl, resetTrackingState],
+    [navigate, replaceBitmap, replaceVideoUrl, resetTrackingState],
   );
 
   const handleOpenGeneratedClip = useCallback(
@@ -631,55 +646,46 @@ export function App() {
 
   return (
     <div className="page">
-      <header className="topbar">
+      <header className="topbar" data-scrolled={isScrolled ? 'true' : 'false'}>
         <div className="topbar-inner">
           <div className="brand-group">
-            <svg
-              className="brand-mark"
-              width="24"
-              height="24"
-              viewBox="0 0 32 32"
-              fill="none"
-              aria-hidden="true"
+            <button
+              type="button"
+              onClick={() => navigate('landing')}
+              aria-label={`${APP_NAME} home`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '10px',
+                padding: 0,
+                border: 'none',
+                background: 'transparent',
+                color: 'inherit',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
             >
-              <rect width="32" height="32" rx="7" className="mark-bg" />
-              <rect x="6" y="6" width="12" height="12" rx="2" className="mark-box" strokeWidth="2" />
-              <path
-                d="M10 23C15 23 15 11 25 9"
-                className="mark-curve"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeDasharray="2.5 2.5"
-              />
-              <circle cx="25" cy="9" r="2.2" className="mark-dot" />
-            </svg>
-            <span className="brand-name">{APP_NAME}</span>
-            <nav className="top-nav" aria-label="Primary navigation">
-              <button
-                type="button"
-                className="nav-tab"
-                aria-current={route === 'viewer' ? 'page' : undefined}
-                onClick={() => navigate('viewer')}
+              <svg
+                className="brand-mark"
+                width="24"
+                height="24"
+                viewBox="0 0 32 32"
+                fill="none"
+                aria-hidden="true"
               >
-                Home
-              </button>
-              <button
-                type="button"
-                className="nav-tab"
-                aria-current={route === 'how-it-works' ? 'page' : undefined}
-                onClick={() => navigate('how-it-works')}
-              >
-                How it works
-              </button>
-              <button
-                type="button"
-                className="nav-tab"
-                aria-current={route === 'test-lab' ? 'page' : undefined}
-                onClick={() => navigate('test-lab')}
-              >
-                Test Lab
-              </button>
-            </nav>
+                <rect width="32" height="32" rx="8" className="mark-bg" />
+                <rect x="6" y="6" width="12" height="12" rx="2.5" className="mark-box" strokeWidth="2" />
+                <path
+                  d="M10 23C15 23 15 11 25 9"
+                  className="mark-curve"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray="2.5 2.5"
+                />
+                <circle cx="25" cy="9" r="2.2" className="mark-dot" />
+              </svg>
+              <span className="brand-name">{APP_NAME}</span>
+            </button>
             {route === 'viewer' && clip ? (
               <span className="topbar-clip-name" title={clip.metadata.fileName}>
                 {clip.metadata.fileName}
@@ -687,12 +693,63 @@ export function App() {
             ) : null}
           </div>
 
+          <nav className="top-nav" aria-label="Primary navigation">
+            <button
+              type="button"
+              className="nav-tab"
+              aria-current={route === 'landing' ? 'page' : undefined}
+              onClick={() => navigate('landing')}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              className="nav-tab"
+              aria-current={route === 'how-it-works' ? 'page' : undefined}
+              onClick={() => navigate('how-it-works')}
+            >
+              How it works
+            </button>
+            <button
+              type="button"
+              className="nav-tab"
+              aria-current={route === 'test-lab' ? 'page' : undefined}
+              onClick={() => navigate('test-lab')}
+            >
+              Test Lab
+            </button>
+          </nav>
+
           <div className="topbar-actions">
             {route === 'viewer' && clip ? (
               <button type="button" className="ghost-button" onClick={() => void handleCloseClip()}>
                 Open another clip
               </button>
+            ) : clip ? (
+              <button type="button" className="ghost-button" onClick={() => navigate('viewer')}>
+                Return to clip
+              </button>
+            ) : route === 'landing' ? (
+              <button
+                type="button"
+                className="primary-button"
+                style={{ padding: '5px 12px', fontSize: '0.8rem', borderRadius: 'var(--radius-pill)' }}
+                onClick={() => navigate('viewer')}
+              >
+                Try it out
+              </button>
             ) : null}
+
+            <a
+              className="topbar-github-link"
+              href="https://github.com/DhruvGondaliya05/Motion-Decompiler"
+              target="_blank"
+              rel="noreferrer"
+              aria-label="GitHub repository"
+              title="View source on GitHub"
+            >
+              <IconGitHub />
+            </a>
 
             <div className="theme-control" role="group" aria-label="Colour theme">
               {THEME_OPTIONS.map((option) => {
@@ -718,7 +775,18 @@ export function App() {
         </div>
       </header>
 
-      {route === 'test-lab' ? (
+      {route === 'landing' ? (
+        <LandingPage
+          onTryItOut={() => navigate('viewer')}
+          onTrySample={() => {
+            navigate('viewer');
+            void handleTrySample();
+          }}
+          onOpenHowItWorks={() => navigate('how-it-works')}
+          onOpenTestLab={() => navigate('test-lab')}
+          isGeneratingSample={isGeneratingSample}
+        />
+      ) : route === 'test-lab' ? (
         <TestLabScreen onOpenGeneratedClip={handleOpenGeneratedClip} />
       ) : route === 'how-it-works' ? (
         <HowItWorksScreen
@@ -885,6 +953,7 @@ export function App() {
           onFileSelected={(file) => void handleSelectFile(file)}
           onTrySample={() => void handleTrySample()}
           onOpenTestLab={() => navigate('test-lab')}
+          onOpenHowItWorks={() => navigate('how-it-works')}
           onDismissError={() => setLoadError(null)}
         />
       )}

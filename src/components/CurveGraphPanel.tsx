@@ -200,7 +200,7 @@ export function CurveGraphPanel({
       <div className="curve-panel-header">
         <div className="curve-title-group">
           <h2 className="inspector-title">Speed curve</h2>
-          <span className="curve-sub-meta">Click or drag anywhere on the chart to jump to a frame</span>
+          <span className="curve-sub-meta">Click or drag to jump to a frame</span>
         </div>
 
         <div className="curve-controls">
@@ -381,7 +381,7 @@ export function CurveGraphPanel({
         <text x={(PAD_L + SVG_W - PAD_R) / 2} y={SVG_H - 9} className="axis-label" textAnchor="middle">
           {activeAxis.roundTrip
             ? `out ${(activeAxis.roundTrip.outbound.bezier.durationSec * 1000).toFixed(0)} ms, hold ${(activeAxis.roundTrip.holdDurationSec * 1000).toFixed(0)} ms, back ${(activeAxis.roundTrip.returnLeg.bezier.durationSec * 1000).toFixed(0)} ms`
-            : `t0 = ${(fitT0 * 1000).toFixed(1)} ms, duration = ${(fitDuration * 1000).toFixed(1)} ms`}
+            : `Start ${(fitT0 * 1000).toFixed(1)} ms, Length ${(fitDuration * 1000).toFixed(1)} ms`}
         </text>
         <text x={SVG_W - PAD_R} y={SVG_H - 9} className="axis-label" textAnchor="end">
           {(tMax * 1000).toFixed(0)} ms
@@ -411,7 +411,7 @@ export function CurveGraphPanel({
               {activeAxis.axis === 'scale'
                 ? `${activeFitStats.avgErrorPct.toFixed(2)}% (${activeFitStats.avgErrorPx.toFixed(3)}×)`
                 : activeAxis.axis === 'opacity'
-                  ? `${activeFitStats.avgErrorPct.toFixed(2)}% (${activeFitStats.avgErrorPx.toFixed(3)} α)`
+                  ? `${activeFitStats.avgErrorPct.toFixed(2)}% (${activeFitStats.avgErrorPx.toFixed(3)} opacity)`
                   : `${activeFitStats.avgErrorPct.toFixed(2)}% (${activeFitStats.avgErrorPx.toFixed(2)} px)`}
             </dd>
           </div>
@@ -421,7 +421,7 @@ export function CurveGraphPanel({
               {activeAxis.axis === 'scale'
                 ? `${activeFitStats.worstErrorPct.toFixed(2)}% (${activeFitStats.worstErrorPx.toFixed(3)}×, F${activeFitStats.worstFrameIndex + 1})`
                 : activeAxis.axis === 'opacity'
-                  ? `${activeFitStats.worstErrorPct.toFixed(2)}% (${activeFitStats.worstErrorPx.toFixed(3)} α, F${activeFitStats.worstFrameIndex + 1})`
+                  ? `${activeFitStats.worstErrorPct.toFixed(2)}% (${activeFitStats.worstErrorPx.toFixed(3)} opacity, F${activeFitStats.worstFrameIndex + 1})`
                   : `${activeFitStats.worstErrorPct.toFixed(2)}% (${activeFitStats.worstErrorPx.toFixed(2)} px, F${activeFitStats.worstFrameIndex + 1})`}
             </dd>
           </div>

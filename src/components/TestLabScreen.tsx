@@ -147,8 +147,8 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
             Test Lab
           </h1>
           <p className="lab-subtitle">
-            Generate MP4 or WebM videos with known target motion right in your browser, then open
-            them to check how closely Motion Decompiler recovers every value.
+            Generate practice clips with known motion to check how closely Motion Decompiler
+            measures them.
           </p>
         </div>
         <span className="timing-badge">16 known-answer clips</span>
@@ -288,8 +288,7 @@ export function TestLabScreen({ onOpenGeneratedClip }: TestLabScreenProps) {
               </p>
             ) : (
               <p className="lab-encoded-meta">
-                Encodes H.264 MP4 when your browser supports it, otherwise falls back to VP9/VP8
-                WebM automatically.
+                Encodes H.264 MP4 when supported, otherwise WebM.
               </p>
             )}
           </div>

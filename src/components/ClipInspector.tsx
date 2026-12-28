@@ -111,11 +111,6 @@ export function ClipInspector({ metadata, groundTruth, onOpenTestLab }: ClipInsp
               </dd>
             </div>
           </dl>
-
-          <p className="inspector-note">
-            Motion timing always uses each frame’s real timestamp from the file rather than an
-            assumed constant frame rate.
-          </p>
         </div>
       </details>
     </aside>

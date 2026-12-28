@@ -259,7 +259,7 @@ export function Timeline({
             </span>
           </div>
           <div className="readout-cell">
-            <span className="readout-label">Step gap</span>
+            <span className="readout-label">Frame gap</span>
             <span
               className="readout-value"
               data-irregular={currentGapIrregular ? 'true' : 'false'}
@@ -322,16 +322,44 @@ export function Timeline({
         </div>
 
         {hasMarkers ? (
-          <svg
-            className="confidence-svg"
-            viewBox={`0 0 ${TRACK_SVG_WIDTH} ${CONF_SVG_HEIGHT}`}
-            preserveAspectRatio="none"
-            role="img"
-            aria-label="Tracking confidence strip across frames."
-          >
-            {confidenceBars}
-            <line x1={playheadX} y1="0" x2={playheadX} y2={CONF_SVG_HEIGHT} className="gap-cursor" />
-          </svg>
+          <>
+            <svg
+              className="confidence-svg"
+              viewBox={`0 0 ${TRACK_SVG_WIDTH} ${CONF_SVG_HEIGHT}`}
+              preserveAspectRatio="none"
+              role="img"
+              aria-label="Tracking confidence strip across frames."
+            >
+              {confidenceBars}
+              <line x1={playheadX} y1="0" x2={playheadX} y2={CONF_SVG_HEIGHT} className="gap-cursor" />
+            </svg>
+            <div className="timeline-legend" aria-label="Confidence strip legend">
+              <span className="timeline-legend-item">
+                <span className="timeline-legend-swatch timeline-swatch-ref" aria-hidden="true" />
+                Ref
+              </span>
+              <span className="timeline-legend-item">
+                <span className="timeline-legend-swatch timeline-swatch-ok" aria-hidden="true" />
+                Good
+              </span>
+              <span className="timeline-legend-item">
+                <span className="timeline-legend-swatch timeline-swatch-low" aria-hidden="true" />
+                Low
+              </span>
+              <span className="timeline-legend-item">
+                <span className="timeline-legend-swatch timeline-swatch-manual" aria-hidden="true" />
+                Manual
+              </span>
+              <span className="timeline-legend-item">
+                <span className="timeline-legend-swatch timeline-swatch-held" aria-hidden="true" />
+                Held
+              </span>
+              <span className="timeline-legend-item">
+                <span className="timeline-legend-swatch timeline-swatch-empty" aria-hidden="true" />
+                Empty
+              </span>
+            </div>
+          </>
         ) : null}
 
         <details className="drawer" open={timing.isVariableFrameRate}>
