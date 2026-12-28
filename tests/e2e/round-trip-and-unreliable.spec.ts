@@ -175,7 +175,7 @@ test('Round-trip A->B->A exports multi-step keyframes, and rotation/untracked-sc
 
   // 1) Round-trip position A -> B -> A
   const rtPosWebm = await generateSyntheticClip(context, 'round-trip-pos');
-  await page.goto('./');
+  await page.goto('./#/app');
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: 'roundtrip-pos.webm',

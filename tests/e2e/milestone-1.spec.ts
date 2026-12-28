@@ -140,14 +140,14 @@ test('Milestone 1: Start screen, invalid file guard, and frame-accurate VFR step
     }
   });
 
-  await page.goto('./');
+  await page.goto('./#/app');
   await expect(page.getByRole('heading', { name: 'Turn any UI animation video into code' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await page.screenshot({ path: 'test-results/m1-start-light.png', fullPage: true });
 
   await page.getByRole('button', { name: 'Dark', exact: true }).click();
-  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(25, 28, 33)');
+  await expect(page.locator('.dropzone')).toHaveCSS('background-color', 'rgb(18, 20, 26)');
   await page.screenshot({ path: 'test-results/m1-start-dark.png', fullPage: true });
 
   // Verify the interactive 3-chamber HeroWorkbench presets & code tabs update live.
