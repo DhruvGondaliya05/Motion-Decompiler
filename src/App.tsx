@@ -669,20 +669,31 @@ export function App() {
                 className="brand-mark"
                 width="24"
                 height="24"
-                viewBox="0 0 32 32"
+                viewBox="0 0 256 256"
                 fill="none"
                 aria-hidden="true"
               >
-                <rect width="32" height="32" rx="8" className="mark-bg" />
-                <rect x="6" y="6" width="12" height="12" rx="2.5" className="mark-box" strokeWidth="2" />
-                <path
-                  d="M10 23C15 23 15 11 25 9"
-                  className="mark-curve"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeDasharray="2.5 2.5"
-                />
-                <circle cx="25" cy="9" r="2.2" className="mark-dot" />
+                <rect width="256" height="256" rx="64" className="mark-bg" />
+                <g transform="translate(36 36) scale(0.72)">
+                  <path
+                    fill="#f5f7fa"
+                    d="M44 20H94A15 15 0 0 1 94 50H58A8 8 0 0 0 50 58V94A15 15 0 0 1 20 94V44A24 24 0 0 1 44 20Z"
+                  />
+                  <path
+                    fill="#f5f7fa"
+                    d="M212 236H162A15 15 0 0 1 162 206H198A8 8 0 0 0 206 198V162A15 15 0 0 1 236 162V212A24 24 0 0 1 212 236Z"
+                  />
+                  <path
+                    fill="#6e9eff"
+                    fillRule="evenodd"
+                    d="M52 177A25 25 0 1 1 51.9 177Z M52 191A11 11 0 1 0 52.1 191Z"
+                  />
+                  <path
+                    fill="#6e9eff"
+                    d="M70 189C76.4 189.1 83 187.5 88.2 183.7C91.5 181.4 94.3 178.4 96.7 175.2C98.8 172.4 100.6 169.4 102.2 166.3C118.9 132.6 121.3 91.9 146.5 62.6C149.9 58.7 153.7 55.3 157.9 52.4C163.2 48.6 169.1 45.8 175.2 43.9C181.9 41.9 189 41 196 41L196 67C189.1 67 182 68.3 175.9 71.7C172.1 73.8 168.8 76.6 166 79.9C163.6 82.5 161.6 85.3 159.8 88.2C140.1 121.9 139.4 164.4 114 195.1C110.8 198.8 107.2 202.2 103.2 205C99 208 94.4 210.3 89.5 211.9C83.2 214.1 76.6 215 70 215Z"
+                  />
+                  <circle cx="204" cy="54" r="26" fill="#f59142" />
+                </g>
               </svg>
               <span className="brand-name">{APP_NAME}</span>
             </button>
